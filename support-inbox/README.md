@@ -1,0 +1,64 @@
+# Support inbox
+
+A watcher that keeps track of the open and waiting [Front](https://front.com) tickets in a shared
+inbox, plus a picker for opening a Claude session on the ones you choose. Needs the
+[launch](../launch/) workflow, whose `claude_launch` action opens the sessions.
+
+- **The watcher** runs in its own Rex session (`support inbox`). Every 15 minutes it lists the
+  inbox's tickets whose status is still open or waiting, and reports each as a status item titled
+  with its ticket ID. A ticket **needs you** when its status category is open and it's assigned to
+  you or to nobody: Rex shows those as waiting on you. The rest are listed for reference. It logs
+  new tickets, status changes, and tickets that were resolved.
+  Its terminal shows a board, redrawn after each check: the tickets that need you, then the rest,
+  each with its Front link, plus when it checks next, what the last check cost, and recent changes.
+- **Claude: Pick Support Tickets…** lists the tickets from the watcher's last check, those that
+  need you first. Tick some, pick a prompt (for example "look into it" or "draft a reply"), then
+  start a Claude session for each, or stage them with the prompt typed and waiting for Return.
+  Each ticket gets its own session in your chosen workspace; a ticket that already has one goes
+  back to it.
+- **Claude: Show Support Inbox** switches to the watcher's session.
+
+## How it reads Front
+
+Rex can't call MCP servers, so each check runs a headless Claude (`claude -p`) with only Front's
+`get_my_identity`, `list_statuses` and `search_conversations` tools allowed, using your Front MCP
+connector. By default those are the claude.ai connector's tools (`mcp__claude_ai_Front_MCP__…`);
+for a Front MCP server you added yourself, set `front_mcp` to its name. The check doesn't save a transcript or run hooks, and asks for structured output, so
+the result is plain data.
+
+Each check searches the inbox once per open or waiting ticket status. That finds every such
+ticket however old, including the ones Front rules archived, so the check replaces the saved list
+(`~/.local/state/rex-workflows/support-inbox.json`): a ticket that's resolved or moved to another
+inbox drops out at the next check. With Haiku, a check takes under a minute and costs about $0.01.
+
+## Setup
+
+Check the Front connector first: in Claude Code, ask it to call Front's `get_my_identity`.
+
+```sh
+cp support-inbox/support_inbox.lua ~/.config/rex/
+```
+
+Add the `support_inbox` block from [`init.example.lua`](../init.example.lua) to `~/.config/rex/init.lua` (after the
+`launch` block, whose workspace it uses), then `rex config reload`. Find your inbox's ID with
+Front's `list_inboxes` tool. After the first check, `rex do claude_support_inbox dry_run=true`
+prints what the picker would list.
+
+| Setting | |
+|---|---|
+| `key`, `watch_key` | key bindings for the picker and the watcher |
+| `inbox` | the Front inbox ID (`inb_…`) |
+| `workspace` | the `launch` workspace ticket sessions open in (required) |
+| `prompts` | `{ title, prompt }` choices; `{ticket}` and `{conversation}` are filled in |
+| `args` | the watcher's arguments, below |
+
+| Watcher argument | Default | |
+|---|---|---|
+| `every` | `900` | seconds between checks |
+| `model` | `haiku` | the model for the checks |
+| `front_host` | `app.frontapp.com` | the host in ticket links; your workspace's, such as `acme.frontapp.com`, opens it directly |
+| `front_mcp` | `claude_ai_Front_MCP` | the Front MCP server's name in Claude Code's tool names (`mcp__<name>__<tool>`); the default is the claude.ai connector |
+| `highlight` | none | a [Lua pattern](https://www.lua.org/manual/5.1/manual.html#5.4.1); ticket statuses whose lower-case name matches get their own color, e.g. `"fix"` |
+| `path` | none | folders searched for `claude` before Homebrew's, `/usr/local/bin`, `~/.local/bin` and `~/bin`: a list, or one string of folders separated by `:` |
+
+The watcher stops with Ctrl-C, when its terminal closes, or when the Rex server restarts.

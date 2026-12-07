@@ -1,0 +1,11 @@
+# macOS
+.DS_Store
+
+# Editor swap files
+*.swp
+*~
+
+# Folders that editors and local tools keep their own state in, such as .vscode/,
+# .idea/ and .claude/. Shared GitHub config is kept.
+.*/
+!.github/
