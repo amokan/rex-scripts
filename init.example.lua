@@ -1,56 +1,113 @@
--- An example ~/.config/rex/init.lua with every workflow in this repository.
+-- An example Rex config (~/.config/rex/init.lua) that sets up every workflow
+-- in this repository.
 --
--- Copy the blocks for the workflows you use, and put each workflow's module
--- (review.lua, launch.lua, ...) in the same folder. Then run: rex config reload
+-- Setting up a workflow
 --
--- The blocks are in an order that works: pr_inbox uses the reviews workflow,
--- and support_inbox uses a launch workspace. The names, folders, ticket IDs and
--- commands are examples: change them to yours.
+--   1. Copy its module into Rex's config folder, next to init.lua:
+--        cp reviews/review.lua ~/.config/rex/
+--      Each block below names its module in require("...").
+--   2. Copy its block from this file into ~/.config/rex/init.lua, and change
+--      the values marked CHANGE to your own. The folders, workspace names and
+--      ticket IDs here are examples.
+--   3. Run `rex config reload`. A typo in a setting name stops the reload with
+--      "unknown option", so you know the setting wasn't used.
+--   4. Try it with the dry run shown at the top of its block. Dry runs print
+--      what would happen and don't open a Claude session.
 --
--- Every key here is a sequence: press ctrl+space, let go, then the second key
--- (ctrl+space>r is ctrl+space, then r). No two are the same. With these
--- bindings ctrl+space alone no longer reaches the terminal; if you need it,
--- pick another first key, or single keys such as "alt+cmd+r", but check them
--- against macOS's own shortcuts (alt+cmd+d shows and hides the Dock).
+-- Some workflows use another one. pr_inbox needs the reviews block, and
+-- support_inbox needs the launch block. Each block says what it needs.
+--
+-- Keys
+--
+--   Every key here is a sequence: press ctrl+space, let go, then the second
+--   key (ctrl+space>r is ctrl+space, then r). No two are the same. With these
+--   bindings ctrl+space alone no longer reaches the terminal. If you need it,
+--   use another first key, or single keys such as "alt+cmd+r", but check them
+--   against macOS's own shortcuts (alt+cmd+d shows and hides the Dock). Every
+--   action is also in the command palette (⌘⇧P) under "Claude:".
+--
+-- Settings shown commented out are optional; the value shown is the default
+-- unless the comment says it's an example.
+--
+-- Rex runs these actions with only the system folders on PATH. Homebrew's
+-- folders, /usr/local/bin, ~/.local/bin and ~/bin are always added. If gh,
+-- claude or mise is somewhere else, give its folder in `path`.
 
--- reviews: review a GitHub PR in its own session and worktree -----------------
+
+-- reviews (review.lua) --------------------------------------------------------
+--
+-- Press a key, pick a GitHub PR, and Claude reviews it in its own Rex session,
+-- in a git worktree at the PR's head. Your checkout and its uncommitted work
+-- are never touched.
+--
+-- Needs: gh (logged in: `gh auth status`), git, Claude Code, and a checkout
+-- of the PR's repository under project_roots whose origin is that repository.
+-- Try:   rex do claude_review pr=OWNER/REPO#123 dry_run=true
 
 require("review").setup{
-  key = "ctrl+space>r",
+  key = "ctrl+space>r",                -- Claude: Review PR…
 
-  -- Folders that hold your checkouts; searched 4 levels deep.
+  -- CHANGE: the folders that hold your git checkouts.
   project_roots = { "~/code" },
+  -- project_depth = 4,                -- how many folders deep to look in them
 
-  model = "opus",
+  -- How Claude starts: `<command> --model <model> <flags> '<prompt>'`.
+  -- command = "claude",               -- or a wrapper script
+  model = "opus",                      -- leave out for Claude's default
+  -- flags = "--effort high",          -- example
 
-  -- Claude's first message. {url} is the PR link. Use your own review skill
-  -- here, e.g. "/my-review {url}"; the default is "Review the pull request {url}".
+  -- Claude's first message. {url} is the PR link. To use your own review
+  -- skill, put it here, e.g. "/my-review {url}".
   prompt = "Review the pull request {url}",
 
-  -- Optional: added after the prompt, so Claude leaves your checkout alone.
-  -- {checkout} is its folder; false leaves the note out.
-  -- worktree_note = "(You're in a worktree of {checkout} at the PR head. Don't change that checkout.)",
+  -- Optional: a different prompt for some repositories. Each rule is
+  -- { "owner/repo", prompt }, * matches anything, and the first match wins.
+  -- prompts = { { "myorg/legacy-*", "Review {url}. It's legacy code; skip style nits." } },
 
-  -- Optional: a command run in a repository's checkout before Claude starts.
-  -- Rules match "owner/repo" with * globs; the first match wins.
+  -- Added after the prompt, so Claude leaves your checkout alone. {checkout}
+  -- is the checkout's folder; false leaves the note out.
+  -- worktree_note = "(You're in a worktree of {checkout} at the PR head. That checkout has my own work in progress, so don't change it.)",
+
+  -- Optional: a command run in the checkout (not the worktree) before Claude
+  -- starts, e.g. to start the databases the tests need. Same rule format as
+  -- prompts. Claude starts even if the command fails.
   setup = {
-    { "myorg/api", "docker compose up -d db" },
+    { "myorg/api", "docker compose up -d db" },   -- example
   },
 
-  -- Optional: helper Claudes the reviewer (or you) can open in a tab of the
-  -- review's session with `rex do claude_side name=<name>`.
+  -- Optional: helper Claudes a reviewer (or you) can open in a tab of the
+  -- review's session with `rex do claude_side name=<name>`, e.g. one that has
+  -- access to production data. `command` is typed into a shell in `dir`.
   side_sessions = {
-    data = { dir = "~/code/data-tools", command = "claude" },
+    data = { dir = "~/code/data-tools", command = "claude" },   -- example
   },
+
+  -- The PRs the picker lists: "me" (those that request your review by name)
+  -- or "all" (also those that request one of your teams).
+  -- scope = "me",
+  -- clipboard = { "pbpaste" },        -- prints the clipboard; e.g. { "wl-paste" } on Linux
+  -- path = { "~/.local/share/mise/shims" },   -- example: more folders to find commands in
 }
 
--- launch: open a Claude session for the link or ticket on the clipboard -------
+
+-- launch (launch.lua) ---------------------------------------------------------
+--
+-- Opens a Claude session for whatever is on the clipboard (a PR link, a
+-- ticket ID, a Slack thread...), or for an investigation you pick from a
+-- list. Each item gets its own Rex session; opening the same item again goes
+-- back to it.
+--
+-- Needs: Claude Code. The PR route below also needs the reviews block.
+-- Try:   rex do claude_open text="TKT-123" dry_run=true
 
 require("launch").setup{
-  open_key = "ctrl+space>o",
-  investigate_key = "ctrl+space>i",
-  timezones = { { "UTC", 0 } },
+  open_key = "ctrl+space>o",           -- Claude: Open from Clipboard…
+  investigate_key = "ctrl+space>i",    -- Claude: Start Investigation…
 
+  -- CHANGE: where sessions start. Each workspace is a folder and the command
+  -- typed into a shell there. Claude's first message is typed in once Claude
+  -- says it's ready, so a command that can't take a prompt, such as
+  -- `mise run claude`, still works.
   workspaces = {
     support = { dir = "~/code/support-tools", command = "mise run claude" },
     data = { dir = "~/code/data-tools", command = "claude --model opus" },
@@ -58,6 +115,19 @@ require("launch").setup{
     api = { dir = "~/code/api", command = "claude --model opus" },
   },
 
+  -- CHANGE: what to do with the clipboard. Routes are tried in order, and
+  -- the first whose `match` is found in the clipboard text wins.
+  --
+  --   match      a Lua pattern, not a regular expression: write . as %. and
+  --              - as %-. In the other fields, {0} is the whole match and
+  --              {1}, {2}... are the parts in ( ).
+  --   workspace  where to open it; a list ({ "a", "b" }) asks which
+  --   prompt     Claude's first message
+  --   choices    instead of prompt: { title, prompt } pairs to pick from
+  --   label      the session's name, and what makes two items the same
+  --              item (default "{0}")
+  --   action     instead of a workspace: hand the match to another action,
+  --              as its argument `arg`
   routes = {
     -- A PR link goes to the reviews workflow.
     { match = "https://github%.com/[%w._-]+/[%w._-]+/pull/%d+", action = "claude_review", arg = "pr" },
@@ -81,6 +151,10 @@ require("launch").setup{
     { match = "(ENG%-%d+)", workspace = "api", label = "{1}", prompt = "Look at Linear ticket `{1}`." },
   },
 
+  -- Optional: investigation templates. Each input is asked for in turn, and
+  -- {name} in the label and prompt is its answer. An input with window = true
+  -- offers time windows ("the last hour") and fills in the start time in each
+  -- of `timezones`. `workspace` is one workspace name here, not a list.
   investigations = {
     {
       title = "Debug a customer project", workspace = "data",
@@ -93,38 +167,100 @@ require("launch").setup{
       prompt = "/debug-project Project `{ref}`: {issue}. Look at {window}.",
     },
   },
+
+  -- Time zones for investigation windows: { name, hours from UTC }.
+  timezones = { { "UTC", 0 } },        -- e.g. { { "UTC", 0 }, { "New York", -5 } }
+  -- The windows offered: { id, seconds, words }. Default: 15 minutes, 1 hour,
+  -- 6 hours, 24 hours and 7 days.
+  -- windows = { { "1h", 3600, "the last hour" }, { "24h", 86400, "the last 24 hours" } },   -- example
+  -- clipboard = { "pbpaste" },        -- prints the clipboard; e.g. { "wl-paste" } on Linux
+  -- path = { "~/.local/share/mise/shims" },   -- example: more folders to find commands in
+  -- rex = "/path/to/rex",             -- only if the rex command isn't found
 }
 
--- pr-inbox: the PRs waiting on your review (needs reviews) --------------------
+
+-- pr-inbox (pr_inbox.lua) -----------------------------------------------------
+--
+-- A watcher, in its own "PR review inbox" session, that lists the PRs waiting
+-- on your review and shows them as waiting on you in Rex. The picker starts
+-- review sessions for the ones you tick, now or staged for later.
+--
+-- Needs: the reviews block above, and gh logged in.
+-- Try:   rex do claude_pr_inbox dry_run=true   (this starts the watcher too)
 
 require("pr_inbox").setup{
   key = "ctrl+space>w",                -- Claude: Pick PR Reviews…
   watch_key = "ctrl+space>shift+w",    -- Claude: Show PR Review Inbox
-  args = { every = 300 },              -- the watcher's arguments; see pr-inbox/README.md
+
+  -- The watcher's settings. The picker uses scope, bots and path too.
+  args = {
+    every = 300,                       -- seconds between checks
+    -- scope = "me",                   -- "all" also counts requests to your teams
+    -- bots = false,                   -- true lists PRs opened by bots too
+    -- prepare = false,                -- true makes each new PR's worktree as it arrives
+    -- cleanup = true,                 -- remove worktrees of approved, merged and closed PRs
+    -- path = "~/.local/share/mise/shims",   -- example: more folders to find gh in
+  },
 }
 
--- support-inbox: open and waiting Front tickets (needs a launch workspace) -----
+
+-- support-inbox (support_inbox.lua) -------------------------------------------
+--
+-- A watcher, in its own "support inbox" session, that lists the open and
+-- waiting tickets in a Front inbox. Tickets that are open and assigned to you
+-- or to nobody show as waiting on you. The picker opens a Claude session for
+-- the tickets you tick, with a prompt you pick.
+--
+-- Rex can't call MCP servers, so each check runs a headless Claude that may
+-- only read Front. With Haiku a check costs about $0.01.
+--
+-- Needs: the launch block above, and Claude Code with a Front MCP connector
+-- (ask Claude to call Front's get_my_identity to check).
+-- Try:   rex do claude_support_inbox dry_run=true   (after the first check)
 
 require("support_inbox").setup{
   key = "ctrl+space>s",                -- Claude: Pick Support Tickets…
   watch_key = "ctrl+space>shift+s",    -- Claude: Show Support Inbox
-  inbox = "inb_xxxx",                  -- your Front inbox's ID
-  workspace = "support",               -- a launch workspace
-  args = { every = 900, front_host = "app.frontapp.com" },  -- or your workspace's, like acme.frontapp.com
+
+  inbox = "inb_xxxx",                  -- CHANGE: your inbox's ID; ask Claude to call Front's list_inboxes
+  workspace = "support",               -- CHANGE: the launch workspace tickets open in
+
+  -- The prompts the picker offers. {ticket}, {conversation}, {subject} and
+  -- {status} are filled in from the ticket.
   prompts = {
     { title = "Look into it", prompt = "Look at Front ticket `{ticket}` and tell me what it's about." },
     { title = "Draft a reply", prompt = "Look at Front ticket `{ticket}` and help me draft a reply. Don't send it." },
   },
+
+  -- The watcher's settings.
+  args = {
+    every = 900,                       -- seconds between checks
+    front_host = "app.frontapp.com",   -- CHANGE: your Front workspace's host, e.g. acme.frontapp.com
+    -- model = "haiku",                -- the model for the checks
+    -- front_mcp = "claude_ai_Front_MCP",   -- the Front server's name in tool names (mcp__<name>__...)
+    -- highlight = "urgent",           -- example: color statuses whose name contains this
+    -- path = "~/.local/share/mise/shims",   -- example: more folders to find claude in
+  },
 }
 
--- dashboard: every Rex session as a card --------------------------------------
+
+-- dashboard (dashboard.lua) ---------------------------------------------------
+--
+-- Every Rex session as a card, with what its Claudes and watchers are doing.
+-- Click a card or press its number to go there.
+--
+-- Clicking a card needs Remote Control on in the Rex app (Settings > General
+-- > Client Info). The number keys work without it.
 
 require("dashboard").setup{
   key = "ctrl+space>d",                -- Claude: Dashboard
-  number_keys = "ctrl+space",          -- ctrl+space, then 1..9: go to card 1..9, from any pane
+  number_keys = "ctrl+space",          -- ctrl+space, then 1..9: go to card 1..9 from any pane;
+                                       -- a whole key, not just modifiers
 
-  -- The kind of work each launch session is, from the label its route or
-  -- investigation gave it; matches the launch block above. { pattern, kind }.
+  -- CHANGE to match your launch routes: what kind of work each launch session
+  -- is, from its label. { Lua pattern, kind }; the first match wins. ticket,
+  -- investigation, slack and linear have their own symbol, and any other kind
+  -- is shown by name. PR reviews and the inbox watchers need no rule.
   kinds = {
     { "^TKT%-%d+$", "ticket" },
     { "^inv ", "investigation" },
