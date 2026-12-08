@@ -52,7 +52,7 @@ require("review").setup{
   -- project_depth = 4,                -- how many folders deep to look in them
 
   -- How Claude starts: `<command> --model <model> <flags> '<prompt>'`.
-  -- command = "claude",               -- or a wrapper script
+  -- command = "claude",               -- or a wrapper script, or "pi"
   model = "opus",                      -- leave out for Claude's default
   -- flags = "--effort high",          -- example
 
@@ -105,14 +105,15 @@ require("launch").setup{
   investigate_key = "ctrl+space>i",    -- Claude: Start Investigation…
 
   -- CHANGE: where sessions start. Each workspace is a folder and the command
-  -- typed into a shell there. Claude's first message is typed in once Claude
+  -- typed into a shell there. The first message is typed in once the agent
   -- says it's ready, so a command that can't take a prompt, such as
-  -- `mise run claude`, still works.
+  -- `mise run claude`, still works. Claude Code and pi both say so.
   workspaces = {
     support = { dir = "~/code/support-tools", command = "mise run claude" },
     data = { dir = "~/code/data-tools", command = "claude --model opus" },
     notes = { dir = "~/notes", command = "claude --model opus" },
     api = { dir = "~/code/api", command = "claude --model opus" },
+    -- api_pi = { dir = "~/code/api", command = "pi" },   -- example: the same folder with pi
   },
 
   -- CHANGE: what to do with the clipboard. Routes are tried in order, and
@@ -176,6 +177,9 @@ require("launch").setup{
   -- clipboard = { "pbpaste" },        -- prints the clipboard; e.g. { "wl-paste" } on Linux
   -- path = { "~/.local/share/mise/shims" },   -- example: more folders to find commands in
   -- rex = "/path/to/rex",             -- only if the rex command isn't found
+  -- The programs whose idle status (OSC 7501 `app=`) means the agent is ready
+  -- for its first message. Add another agent's app name here if it reports one.
+  -- agent_apps = { "claude-code", "pi" },
 }
 
 

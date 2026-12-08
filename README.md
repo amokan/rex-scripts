@@ -14,6 +14,11 @@ and some also run a [Lua script](https://www.superlogical.com/rex/docs/automate/
 | [support-inbox](support-inbox/) | Keeps track of open and waiting Front tickets in a shared inbox, and a picker to start or stage a Claude session for the ones you choose. |
 | [dashboard](dashboard/) | Every Rex session as a card showing what its terminals (Claudes, watchers) are doing; click or press a number to go there. |
 
+The [reviews](reviews/) and [launch](launch/) workflows can also start
+[pi](https://github.com/earendil-works/pi) (1.8 or later) instead of Claude Code: set the review
+`command` or a launch workspace's `command` to `pi`. The support inbox's background check still
+needs Claude Code.
+
 ## Installing a workflow
 
 Each workflow is one Lua module that works on its own, plus a README.

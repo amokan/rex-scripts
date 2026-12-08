@@ -76,7 +76,7 @@ creating anything.
 | `clipboard` | `{ "pbpaste" }` | the command that prints the clipboard, e.g. `{ "wl-paste" }` on Linux |
 | `setup` | none | `{ "owner/repo-glob", "command" }` rules run in the checkout before Claude starts |
 | `side_sessions` | none | named helpers for `claude_side`; see below |
-| `command` | `claude` | the program started, if you use a wrapper |
+| `command` | `claude` | the program started, if you use a wrapper; `pi` also works, as it takes `--model` and the prompt the same way |
 | `path` | none | extra folders for finding commands. Rex runs actions with only the system folders on PATH; Homebrew, `/usr/local/bin`, `~/.local/bin` and `~/bin` are always added |
 
 Setup commands run in the checkout, not the worktree. Tools such as `docker compose` name their

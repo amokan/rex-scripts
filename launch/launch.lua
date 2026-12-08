@@ -1,6 +1,7 @@
--- Rex actions that open a Claude Code session for a piece of work: a link or
--- ticket on the clipboard, or an investigation picked from a list. Each item
--- gets its own Rex session, and opening the same item again goes back to it.
+-- Rex actions that open a Claude Code (or pi) session for a piece of work: a
+-- link or ticket on the clipboard, or an investigation picked from a list.
+-- Each item gets its own Rex session, and opening the same item again goes
+-- back to it.
 --
 --   claude_open          read the clipboard (or ask), match it against routes,
 --                        and open the session the matching route describes
@@ -14,12 +15,16 @@
 --     investigate_key = "ctrl+space>i",
 --
 --     -- Where sessions start: a folder and the command typed into a shell
---     -- there. Claude's first message is typed once it reports it's ready, so
---     -- a command such as `mise run claude` that can't take one still works.
+--     -- there. The agent's first message is typed once it reports it's ready,
+--     -- so a command such as `mise run claude` that can't take one still works.
 --     workspaces = {
 --       data = { dir = "~/code/data-tools", command = "mise run claude" },
 --       notes = { dir = "~/notes", command = "claude --model opus" },
+--       scratch = { dir = "~/scratch", command = "pi" },
 --     },
+--     -- The programs whose `idle` status (OSC 7501 `app=`) means the agent is
+--     -- ready for its first message.
+--     agent_apps = { "claude-code", "pi" },
 --
 --     -- Clipboard routes, tried in order. `match` is a Lua pattern; {0} is the
 --     -- whole match and {1}, {2}... its captures. A route either hands the match
@@ -70,6 +75,7 @@ local opts = {
   clipboard = { "pbpaste" },
   path = {},
   rex = nil,
+  agent_apps = { "claude-code", "pi" },
 }
 
 -- Helpers --------------------------------------------------------------------
@@ -147,23 +153,27 @@ end
 
 -- Typing the first message --------------------------------------------------
 
--- Run detached by `rex do -e`: waits until the Claude in a block reports it's
--- idle, then types the prompt and presses Return. An action can't wait that
--- long itself. In events a Claude's own record has id "", in program_status
--- it has none, so both count.
+-- Run detached by `rex do -e`: waits until the agent in a block (one of the
+-- `apps`, comma-separated) reports it's idle, then types the prompt and
+-- presses Return. An action can't wait that long itself. In events an agent's
+-- own record has id "", in program_status it has none, so both count.
 local TYPER = [[
 local TERM = "com.superlogical.terminal"
+local apps = {}
+for a in tostring(rex.args.apps or ""):gmatch("[^,]+") do apps[a] = true end
 local function own(id) return id == nil or id == "" end
+local function is_ready(id, r)
+  return own(id) and r ~= nil and apps[r.effective_app] == true and r.state == "idle"
+end
 local function ready()
   local st = rex.block.call(TERM, "program_status", { block_id = rex.args.block })
   for _, r in ipairs((st and st.records) or {}) do
-    if own(r.id) and r.effective_app == "claude-code" and r.state == "idle" then return true end
+    if is_ready(r.id, r) then return true end
   end
 end
 if not ready() then
   local ev = rex.wait("terminal.program_status_changed", function(ev, ctx)
-    return ctx.block_id == rex.args.block and own(ev.id) and ev.record ~= nil
-      and ev.record.effective_app == "claude-code" and ev.record.state == "idle"
+    return ctx.block_id == rex.args.block and is_ready(ev.id, ev.record)
   end, 900)
   if ev == nil then return end
 end
@@ -175,7 +185,7 @@ end
 ]]
 
 -- Open `workspace` in a new session for `item`, and type `prompt` into its
--- Claude once it's ready (and press Return unless `send` is false). If a
+-- agent once it's ready (and press Return unless `send` is false). If a
 -- session for this workspace and item is already open, go back to it instead.
 local function open_session(ctx, workspace, item, prompt, send)
   local ws = opts.workspaces[workspace]
@@ -202,7 +212,8 @@ local function open_session(ctx, workspace, item, prompt, send)
 
   if prompt and prompt ~= "" then
     local h, serr = rex.exec.start({ rex_path, "do", "-s", s.session_id, "-e", TYPER,
-      "block=" .. block, "prompt=" .. prompt, "send=" .. tostring(send ~= false) }, with_path{ detach = true, stdout = false, stderr = false })
+      "block=" .. block, "prompt=" .. prompt, "send=" .. tostring(send ~= false),
+      "apps=" .. table.concat(opts.agent_apps, ",") }, with_path{ detach = true, stdout = false, stderr = false })
     if h == nil then error("couldn't start the prompt typer: " .. tostring(serr), 0) end
   end
   show_session(ctx, s.session_id)
@@ -384,13 +395,16 @@ rex.action{
 local KNOWN = {
   open_key = true, investigate_key = true, workspaces = true, routes = true,
   investigations = true, timezones = true, windows = true, clipboard = true,
-  path = true, rex = true,
+  path = true, rex = true, agent_apps = true,
 }
 
 function M.setup(user)
   for k, v in pairs(user or {}) do
     if not KNOWN[k] then error("launch.setup: unknown option " .. k, 2) end
     opts[k] = v
+  end
+  if type(opts.agent_apps) ~= "table" or #opts.agent_apps == 0 then
+    error("launch.setup: agent_apps must be a list of app names, e.g. { \"claude-code\", \"pi\" }", 2)
   end
   if opts.open_key then rex.bind(opts.open_key, "claude_open") end
   if opts.investigate_key then rex.bind(opts.investigate_key, "claude_investigate") end
