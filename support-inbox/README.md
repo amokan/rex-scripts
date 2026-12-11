@@ -6,11 +6,15 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
 
 - **The watcher** runs in its own Rex session (`support inbox`). Every 15 minutes it lists the
   inbox's tickets whose status is still open or waiting, and reports each as a status item titled
-  with its ticket ID. A ticket **needs you** when its status category is open and it's assigned to
-  you or to nobody: Rex shows those as waiting on you. The rest are listed for reference. It logs
-  new tickets, status changes, and tickets that were resolved.
-  Its terminal shows a board, redrawn after each check: the tickets that need you, then the other
-  open tickets, each with its Front link, plus when it checks next, what the last check cost, and
+  with its ticket ID. A ticket **needs you** when its status category is open, it's assigned to
+  you or to nobody, and nothing is under way on it: no session open for it and no export running.
+  Rex shows those as waiting on you. Sessions and exports are checked every 30 seconds, so a
+  ticket you start on moves to "Working on" without waiting for the next check. Each check also
+  reads the newest messages of the tickets you're working on: when the customer wrote after the
+  team's last reply, the ticket needs you again, with "↩ customer replied" on its card. The rest are
+  listed for reference. It logs new tickets, status changes, and tickets that were resolved.
+  Its terminal shows a board: the tickets that need you, then the ones you're working on, then
+  the other open tickets, each with its Front link, plus when it checks next, what the last check cost, and
   recent changes. Tickets waiting on the customer are only counted in the header: they need
   nothing until the customer replies, which opens them again. The picker still lists them.
 - **Claude: Pick Support Tickets…** lists the tickets from the watcher's last check, those that
@@ -57,6 +61,12 @@ prints what the picker would list.
 | Watcher argument | Default | |
 |---|---|---|
 | `every` | `900` | seconds between checks |
+| `on_call_every` | `every` | seconds between checks while you're on call; see below |
+| `working_every` | `on_call_every` | seconds between checks while a ticket has a session open or an export running, so a customer reply shows up soon |
+| `on_call` | `false` | `true` reads your on-call shifts from incident.io |
+| `on_call_hours` | none | local hours you're on call, `"start-end"`, such as `"10-16"`; used without `on_call`, or when its lookup fails |
+| `on_call_days` | `"mon-fri"` | the days for `on_call_hours`: a range or a list of day names, such as `"sat,sun"` |
+| `incident_mcp` | `claude_ai_incident_io` | the incident.io MCP server's name in Claude Code's tool names; the default is the claude.ai connector |
 | `model` | `haiku` | the model for the checks |
 | `front_host` | `app.frontapp.com` | the host in ticket links; your workspace's, such as `acme.frontapp.com`, opens it directly |
 | `front_mcp` | `claude_ai_Front_MCP` | the Front MCP server's name in Claude Code's tool names (`mcp__<name>__<tool>`); the default is the claude.ai connector |
@@ -65,6 +75,16 @@ prints what the picker would list.
 | `path` | none | folders searched for `claude` before Homebrew's, `/usr/local/bin`, `~/.local/bin` and `~/bin`: a list, or one string of folders separated by `:` |
 
 The watcher stops with Ctrl-C, when its terminal closes, or when the Rex server restarts.
+
+### Checking more often on call
+
+Set `on_call_every` to check more often while you're on call, and `every` to check less often the
+rest of the time. With `on_call = true`, a headless Claude reads your current and next shift on
+every incident.io schedule you're on, with only incident.io's `schedule_list` allowed. It looks
+again every 6 hours and when a known shift ends, so overrides and weekend shifts count. Without
+`on_call`, or when the lookup fails (it retries hourly), `on_call_hours` on `on_call_days` decide.
+The header says "on call" while the shorter interval applies, and going on call shortens the wait
+for the next check at once.
 
 ### Running exports
 

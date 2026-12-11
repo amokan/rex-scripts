@@ -26,13 +26,36 @@
 -- search per open or waiting status, so it finds every such ticket however
 -- old, including those Front rules archived, and replaces the saved list.
 --
--- A ticket "needs you" when its ticket status category is "open" and it's
--- assigned to you or to nobody. It's then a "blocked" status item in the
--- watcher's terminal; other open and waiting tickets are "idle" items.
+-- A ticket "needs you" when its ticket status category is "open", it's
+-- assigned to you or to nobody, and nothing is under way on it: no launch
+-- session open for it and no export running. It's then a "blocked" status
+-- item in the watcher's terminal; other open and waiting tickets are "idle"
+-- items. One that would need you but has work under way is listed under
+-- "Working on", until the customer writes after the team's last reply: each
+-- check reads the newest messages of the tickets under way, and one with an
+-- unanswered customer message needs you again.
 --
 -- Watcher arguments (rex do ./support_inbox.lua inbox=inb_xxxx every=900):
 --   inbox       the Front inbox ID (required)
 --   every       seconds between checks (default 900)
+--   working_every
+--               seconds between checks while a ticket has work under way
+--               (default: on_call_every)
+--   on_call_every
+--               seconds between checks while you're on call (default: every).
+--               You're on call during your incident.io shifts when on_call=true,
+--               and otherwise, or when that lookup fails, within on_call_hours
+--               on on_call_days
+--   on_call_hours
+--               local hours, start-end, such as 10-16 (from 10:00 to 16:00)
+--   on_call_days
+--               days for on_call_hours, such as mon-fri or sat,sun
+--               (default mon-fri)
+--   on_call     true to read your shifts from incident.io (every 6 hours,
+--               and when a shift ends), with the incident.io connector
+--   incident_mcp
+--               the incident.io MCP server's name in Claude Code's tool names
+--               (default claude_ai_incident_io, the claude.ai connector)
 --   model       the model for the checks (default haiku)
 --   front_host  the host in ticket links (default app.frontapp.com); a Front
 --               workspace's own, such as acme.frontapp.com, opens it directly
@@ -172,13 +195,16 @@ if rex.args == nil then
       if state == nil then
         error("the support inbox hasn't finished its first check yet; try again in a minute", 0)
       end
-      local by_id, list = {}, {}
+      local by_id, list, open = {}, {}, {}
       for _, t in ipairs(state.tickets or {}) do
         by_id[t.ticket] = t
         list[#list + 1] = t
+        open[t.ticket] = session_with_tab(opts.workspace .. " " .. t.ticket) ~= nil
       end
+      -- Tickets that need you and have no session yet come first.
+      local function waits(t) return needs_me(t, state.me) and not open[t.ticket] end
       table.sort(list, function(a, b)
-        local na, nb = needs_me(a, state.me), needs_me(b, state.me)
+        local na, nb = waits(a), waits(b)
         if na ~= nb then return na end
         return a.updated_at > b.updated_at
       end)
@@ -188,9 +214,9 @@ if rex.args == nil then
         local items = {}
         for _, t in ipairs(list) do
           items[#items + 1] = {
-            id = t.ticket, title = t.subject, icon = needs_me(t, state.me) and "person" or "clock",
+            id = t.ticket, title = t.subject, icon = waits(t) and "person" or "clock",
             subtitle = t.ticket .. " · " .. t.status .. " · " .. (t.assignee or "unassigned"),
-            detail = session_with_tab(opts.workspace .. " " .. t.ticket) and "session open" or nil,
+            detail = open[t.ticket] and "session open" or nil,
           }
         end
         if args.dry_run then return { checked_at = state.checked_at, tickets = items } end
@@ -263,6 +289,29 @@ end
 local inbox = rex.args.inbox
 if not inbox then error("give the Front inbox: inbox=inb_xxxx", 0) end
 local every = tonumber(rex.args.every) or 900
+local on_call_every = tonumber(rex.args.on_call_every) or every
+local working_every = tonumber(rex.args.working_every) or on_call_every
+local on_call_lookup = rex.args.on_call == true or rex.args.on_call == "true"
+local incident_mcp = rex.args.incident_mcp or "claude_ai_incident_io"
+local on_call_hours, on_call_days
+do
+  local a, b = tostring(rex.args.on_call_hours or ""):match("^(%d+)%-(%d+)$")
+  if a then on_call_hours = { tonumber(a), tonumber(b) } end
+  local DAY = { sun = 0, mon = 1, tue = 2, wed = 3, thu = 4, fri = 5, sat = 6 }
+  on_call_days = {}
+  for part in tostring(rex.args.on_call_days or "mon-fri"):lower():gmatch("[^,%s]+") do
+    local x, y = part:match("^(%a+)%-(%a+)$")
+    if x and DAY[x] and DAY[y] then
+      local d = DAY[x]
+      for _ = 1, 7 do
+        on_call_days[d] = true
+        if d == DAY[y] then break end
+        d = (d + 1) % 7
+      end
+    elseif DAY[part] then on_call_days[DAY[part]] = true
+    else error("on_call_days: use day names, such as mon-fri or sat,sun", 0) end
+  end
+end
 local model = rex.args.model or "haiku"
 local front_host = rex.args.front_host or "app.frontapp.com"
 local front_mcp = rex.args.front_mcp or "claude_ai_Front_MCP"
@@ -447,7 +496,7 @@ local function report(f)
 end
 
 local SCHEMA = rex.json.encode({
-  type = "object", required = { "me", "tickets" },
+  type = "object", required = { "me", "tickets", "activity" },
   properties = {
     me = { type = "string" },
     tickets = { type = "array", items = {
@@ -460,14 +509,24 @@ local SCHEMA = rex.json.encode({
         updated_at = { type = "string" },
       },
     } },
+    activity = { type = "array", items = {
+      type = "object", required = { "conversation", "last_inbound_at", "last_outbound_at" },
+      properties = {
+        conversation = { type = "string" },
+        last_inbound_at = { type = { "string", "null" } },
+        last_outbound_at = { type = { "string", "null" } },
+      },
+    } },
   },
 })
 
 -- Ask a headless Claude for every ticket in the inbox whose ticket status is
 -- open or waiting, however old. Listing by ticket status finds them all, even
--- those Front rules archived, so each check gives the whole list.
-local function check()
-  local prompt = table.concat({
+-- those Front rules archived, so each check gives the whole list. For the
+-- conversations in `watch` (those with work under way), it also gives the
+-- times of the newest customer message and the newest reply.
+local function check(watch)
+  local steps = {
     "List Front support tickets for the inbox " .. inbox .. ". Read-only: change nothing.",
     "1. Call get_my_identity; put its alias in \"me\".",
     "2. Call list_statuses. Keep every status whose category is \"open\" or \"waiting\".",
@@ -478,9 +537,21 @@ local function check()
       .. "value (or its id if none), conversation = id, subject, status = ticketStatus.name, "
       .. "category = ticketStatus.category, assignee = assigneeAlias (null if none), "
       .. "updated_at = updatedAt. Copy values exactly.",
-  }, "\n")
+  }
+  local names = { "get_my_identity", "list_statuses", "search_conversations" }
+  if #watch > 0 then
+    steps[#steps + 1] = "4. For each of these conversations, call read_conversation with limit 20: "
+      .. table.concat(watch, ", ") .. ". Add an entry to \"activity\" for each: conversation = its "
+      .. "id, last_inbound_at = the timestamp of the newest entry whose kind is message_inbound, "
+      .. "last_outbound_at = the timestamp of the newest entry whose kind is message_outbound "
+      .. "(null when there's none in those entries). Copy values exactly."
+    names[#names + 1] = "read_conversation"
+  else
+    steps[#steps + 1] = "Leave \"activity\" empty."
+  end
+  local prompt = table.concat(steps, "\n")
   local tools = {}
-  for _, name in ipairs{ "get_my_identity", "list_statuses", "search_conversations" } do
+  for _, name in ipairs(names) do
     tools[#tools + 1] = "mcp__" .. front_mcp .. "__" .. name
   end
   tools = table.concat(tools, ",")
@@ -523,6 +594,159 @@ local function pill(t)
   return paint(C.reverse .. style, " " .. t.status .. " ")
 end
 
+-- On call --------------------------------------------------------------------
+
+-- Your shifts from incident.io: { checked = time, shifts = { {start, end} },
+-- failed = time }. nil until the first lookup, or without on_call=true.
+local shifts = nil
+
+local SHIFT_SCHEMA = rex.json.encode({
+  type = "object", required = { "shifts" },
+  properties = { shifts = { type = "array", items = {
+    type = "object", required = { "start_at", "end_at" },
+    properties = { start_at = { type = "string" }, end_at = { type = "string" } },
+  } } },
+})
+
+-- Ask a headless Claude for your current and next shift on every schedule.
+local function look_up_shifts()
+  local prompt = table.concat({
+    "Read-only: change nothing.",
+    "Call schedule_list with user \"me\", following next_cursor while has_more is true.",
+    "For each schedule, add the user's in-progress shift and their next shift, if any, to "
+      .. "\"shifts\" with their start_at and end_at copied exactly.",
+  }, "\n")
+  local r, err = rex.exec({ "claude", "-p", "--model", model, "--output-format", "json",
+    "--no-session-persistence", "--settings", '{"disableAllHooks":true}',
+    "--allowedTools", "mcp__" .. incident_mcp .. "__schedule_list",
+    "--json-schema", SHIFT_SCHEMA, "--", prompt },
+    { timeout = 300, env = { PATH = PATH, REX_SESSION = false, REX_BLOCK = false } })
+  if r == nil then return nil, err end
+  local ok, out = pcall(rex.json.decode, r.stdout)
+  if not (r.ok and ok and out and not out.is_error and out.structured_output) then
+    return nil, (ok and out and out.result) or r.stderr
+  end
+  local list = {}
+  for _, sh in ipairs(out.structured_output.shifts or {}) do
+    local a, b = epoch(sh.start_at), epoch(sh.end_at)
+    if a and b then list[#list + 1] = { a, b } end
+  end
+  return list
+end
+
+-- Look the shifts up again every 6 hours, when a known shift has ended (the
+-- list holds only the next one), and an hour after a failed lookup.
+local function refresh_shifts()
+  if not on_call_lookup then return end
+  local now = os.time()
+  if shifts and shifts.failed and now - shifts.failed < 3600 then return end
+  local due = shifts == nil or shifts.failed ~= nil or shifts.checked == nil
+    or now - shifts.checked >= 6 * 3600
+  for _, sh in ipairs((shifts and shifts.shifts) or {}) do
+    if sh[2] <= now then due = true end
+  end
+  if not due then return end
+  local list, err = look_up_shifts()
+  if list == nil then
+    shifts = shifts or {}
+    shifts.failed = now
+    event("failed", "on-call lookup failed: " .. tostring(err):gsub("%s+", " "):sub(1, 120))
+    return
+  end
+  shifts = { checked = now, shifts = list }
+end
+
+-- The on_call_hours stretches on on_call_days from today on, as
+-- { start, end } times, for the next 8 days.
+local function hours_shifts()
+  if not on_call_hours then return {} end
+  local list = {}
+  local t = os.date("*t")
+  for i = 0, 7 do
+    local day = os.time{ year = t.year, month = t.month, day = t.day + i, hour = 12 }
+    if on_call_days[tonumber(os.date("%w", day))] then
+      local d = os.date("*t", day)
+      list[#list + 1] = {
+        os.time{ year = d.year, month = d.month, day = d.day, hour = on_call_hours[1] },
+        os.time{ year = d.year, month = d.month, day = d.day, hour = on_call_hours[2] } }
+    end
+  end
+  return list
+end
+
+-- Your known shifts: incident.io's after a good lookup, else on_call_hours.
+-- The second value says which: "incident.io", "hours", or nil for none.
+local function known_shifts()
+  if shifts and shifts.checked and not shifts.failed then return shifts.shifts, "incident.io" end
+  if on_call_hours then return hours_shifts(), "hours" end
+  return {}, nil
+end
+
+-- Whether you're on call now; if so, when it ends, else when the next known
+-- shift starts (nil if none is known).
+local function on_call()
+  local now = os.time()
+  local list = known_shifts()
+  local next_start
+  for _, sh in ipairs(list) do
+    if sh[1] <= now and now < sh[2] then return true, sh[2] end
+    if sh[1] > now and (next_start == nil or sh[1] < next_start) then next_start = sh[1] end
+  end
+  return false, next_start
+end
+
+-- "45m", "3h20m", "2d17h".
+local function span(d)
+  d = math.max(d, 0)
+  if d >= 86400 then return math.floor(d / 86400) .. "d" .. math.floor(d % 86400 / 3600) .. "h" end
+  if d >= 3600 then return string.format("%dh%02dm", math.floor(d / 3600), math.floor(d % 3600 / 60)) end
+  return math.max(math.floor(d / 60), 1) .. "m"
+end
+
+-- The header's on-call line, or nil when neither incident.io nor
+-- on_call_hours is set up.
+local function on_call_line(w)
+  local _, source = known_shifts()
+  if source == nil then return nil end
+  local on, t = on_call()
+  local from = paint(C.dim, " · " .. (source == "incident.io" and "from incident.io"
+    or (on_call_lookup and "from on_call_hours; incident.io lookup failed" or "from on_call_hours")))
+  local line
+  if on then
+    line = paint(C.bold .. C.magenta, "◉ on call") .. paint(C.dim, " · ends in ")
+      .. paint(C.magenta, span(t - os.time())) .. paint(C.dim, os.date(" (%H:%M)", t))
+  else
+    line = paint(C.dim, "○ not on call · ")
+      .. (t and (paint(C.dim, "next shift in ") .. span(t - os.time()) .. paint(C.dim, " (" .. os.date("%a", t):gsub("^%l", string.upper) .. os.date(" %H:%M)", t)))
+        or paint(C.dim, "no shift known"))
+  end
+  -- Where it's from, when the pane is wide enough.
+  if vlen(line .. from) <= w - 4 then line = line .. from end
+  return line
+end
+
+-- Whether work is under way on a ticket: its launch session is open, or an
+-- export for it is running.
+local function under_way(t)
+  return t.session or (view.exports and view.exports[t.ticket]) ~= nil
+end
+
+-- Whether a ticket needs you now: it would (needs_me), and either nothing is
+-- under way on it or the customer wrote after the team's last reply.
+local function needs_now(t, me)
+  return needs_me(t, me) and (not under_way(t) or t.replied_at ~= nil)
+end
+
+-- Seconds until the next check: the shortest that applies now.
+local function interval()
+  local n = every
+  if on_call() then n = math.min(n, on_call_every) end
+  for _, t in ipairs((state and state.tickets) or {}) do
+    if under_way(t) then n = math.min(n, working_every); break end
+  end
+  return n
+end
+
 local function render()
   local w, h = size()
   local out = {}
@@ -531,28 +755,33 @@ local function render()
   -- Tickets waiting on the customer need nothing until the customer replies,
   -- which opens them again, so they're only counted; one with a running
   -- export still gets a card.
-  local mine, rest, waiting = {}, {}, 0
+  local mine, working, rest, waiting = {}, {}, {}, 0
   for _, t in ipairs(tickets) do
-    if needs_me(t, me) then mine[#mine + 1] = t
+    if needs_me(t, me) then
+      if needs_now(t, me) then mine[#mine + 1] = t else working[#working + 1] = t end
     elseif t.category == "waiting" and not (view.exports and view.exports[t.ticket]) then waiting = waiting + 1
     else rest[#rest + 1] = t end
   end
   local newest = function(a, b) return a.updated_at > b.updated_at end
   table.sort(mine, newest)
+  table.sort(working, newest)
   table.sort(rest, newest)
 
   local count = (#mine > 0 and paint(C.bold .. C.yellow, "● " .. #mine) .. paint(C.dim, " need you")
       or paint(C.bold .. C.green, "✓ none need you"))
+    .. (#working > 0 and paint(C.green, "   ▶ " .. #working) .. paint(C.dim, " working on") or "")
     .. (#rest > 0 and paint(C.dim, "   ○ " .. #rest .. " more open") or "")
     .. (waiting > 0 and paint(C.dim, "   ⏸ " .. waiting .. (w >= 110 and " waiting on customer" or " waiting")) or "")
   local timing = view.busy and paint(C.cyan, "⟳ " .. view.busy)
-    or (view.checked and (paint(C.dim, "next check in " .. countdown(view.checked + every) .. "  ")
-      .. paint(C.cyan, bar((os.time() - view.checked) / every, 8))) or "")
+    or (view.checked and (paint(C.dim, "next check in " .. countdown(view.checked + interval()) .. "  ")
+      .. paint(C.cyan, bar((os.time() - view.checked) / interval(), 8))) or "")
   local body = {
     spread(count, timing, w - 4),
     spread(keycap(picker or "Claude: Pick Support Tickets…") .. paint(C.dim, "  pick tickets to work on"),
       view.cost and paint(C.dim, string.format("last check $%.3f", view.cost)) or "", w - 4),
   }
+  local oc = on_call_line(w)
+  if oc then body[#body + 1] = oc end
   if view.failure then body[#body + 1] = paint(C.red, "✗ check failed: " .. fit(view.failure, w - 22)) end
   box(out, w, "SUPPORT INBOX", view.checked and ("checked " .. os.date("%H:%M", view.checked)) or nil, body)
 
@@ -565,6 +794,10 @@ local function render()
       spread("   " .. paint(C.blue, "↗ " .. link(front_url(t), short_url(front_url(t)))),
         t.session and (paint(C.green, "▶ session open") .. " ") or "", w),
     }
+    if t.replied_at then
+      local card = blocks[#blocks]
+      card[#card + 1] = "   " .. paint(C.bold .. C.yellow, "↩ customer replied " .. ago(epoch(t.replied_at)))
+    end
     local ex = view.exports and view.exports[t.ticket]
     if ex then
       local head = "⇣ " .. (ex.count > 1 and (ex.count .. " exports") or "export") .. " running " .. ex.elapsed
@@ -576,6 +809,10 @@ local function render()
   if #mine > 0 then
     blocks[#blocks + 1] = { "", rule("Needs you", w, C.bold .. C.yellow) }
     for _, t in ipairs(mine) do ticket(t, "●", C.yellow) end
+  end
+  if #working > 0 then
+    blocks[#blocks + 1] = { "", rule("Working on", w, C.bold .. C.green) }
+    for _, t in ipairs(working) do ticket(t, "▶", C.green) end
   end
   if #rest > 0 then
     blocks[#blocks + 1] = { "", rule("Open", w, C.dim) }
@@ -665,11 +902,51 @@ local function session_open(tab)
   return false
 end
 
+-- Status items: one per ticket, blocked when it needs you; clear those that
+-- are gone. Between checks, only report when a ticket moved in or out of
+-- needing you, as sessions open and close and exports start and end.
+local reported = nil   -- what the last report said needs you
+local function report_items(force)
+  local list = (state and state.tickets) or {}
+  local needs, key = {}, {}
+  for _, t in ipairs(list) do
+    if needs_now(t, state.me) then
+      needs[t.ticket] = true
+      key[#key + 1] = t.ticket
+    end
+  end
+  key = table.concat(key, ",")
+  if not force and key == reported then return end
+  reported = key
+  local now, mine = {}, 0
+  for _, t in ipairs(list) do
+    local id = "ticket/" .. t.ticket:gsub("[^%w_.+-]", "-")
+    now[id] = true
+    local n = needs[t.ticket]
+    if n then mine = mine + 1 end
+    report{ state = n and "blocked" or "idle", kind = n and "question" or nil,
+            id = id, app = "support", title = t.ticket,
+            msg = (t.replied_at and "Customer replied · " or "") .. t.status .. " · " .. (t.assignee or "unassigned") .. " · " .. t.subject }
+  end
+  for id in pairs(shown) do
+    if not now[id] then report{ state = "clear", id = id } end
+  end
+  shown = now
+  report{ state = "idle", app = "support",
+          msg = mine .. (mine == 1 and " ticket needs you" or " tickets need you")
+            .. ", " .. #list .. " open or waiting" }
+end
+
 local function poll()
+  view.last_try = os.time()
   view.busy = "checking Front…"
   report{ state = "working", app = "support", msg = view.busy }
   render()
-  local result, cost = check()
+  local watch = {}
+  for _, t in ipairs((state and state.tickets) or {}) do
+    if under_way(t) then watch[#watch + 1] = t.conversation end
+  end
+  local result, cost = check(watch)
   view.busy = nil
   if result == nil then
     view.failure = tostring(cost)
@@ -685,6 +962,12 @@ local function poll()
   -- are matched by conversation, since a conversation's ticket ID can change.
   local before = {}
   if state then for _, t in ipairs(state.tickets) do before[t.conversation] = t end end
+  -- A customer message newer than the team's last reply is unanswered.
+  local replied = {}
+  for _, a in ipairs(result.activity or {}) do
+    local inbound, outbound = epoch(a.last_inbound_at), epoch(a.last_outbound_at)
+    if inbound and (outbound == nil or inbound > outbound) then replied[a.conversation] = a.last_inbound_at end
+  end
   local list, seen = {}, {}
   for _, t in ipairs(result.tickets) do
     if (t.category == "open" or t.category == "waiting") and not seen[t.conversation] then
@@ -698,6 +981,12 @@ local function poll()
         event("updated", t.ticket .. "  assigned to " .. (t.assignee or "nobody"))
       end
       t.session = rex.args.workspace and session_open(rex.args.workspace .. " " .. t.ticket) or nil
+      -- Only tickets under way are read; on the others it doesn't matter,
+      -- since they need you anyway.
+      t.replied_at = replied[t.conversation]
+      if t.replied_at and not (b and b.replied_at == t.replied_at) then
+        event("new", t.ticket .. "  customer replied")
+      end
       list[#list + 1] = t
     end
   end
@@ -707,39 +996,32 @@ local function poll()
   state = { inbox = inbox, me = result.me, tickets = list,
             checked_at = os.date("!%Y-%m-%dT%H:%M:%SZ"), checked_at_local = os.date("%H:%M") }
   save()
-
-  -- Status items: one per ticket; clear those that are gone.
-  local now, mine = {}, 0
-  for _, t in ipairs(list) do
-    local id = "ticket/" .. t.ticket:gsub("[^%w_.+-]", "-")
-    now[id] = true
-    local needs = needs_me(t, result.me)
-    if needs then mine = mine + 1 end
-    report{ state = needs and "blocked" or "idle", kind = needs and "question" or nil,
-            id = id, app = "support", title = t.ticket,
-            msg = t.status .. " · " .. (t.assignee or "unassigned") .. " · " .. t.subject }
-  end
-  for id in pairs(shown) do
-    if not now[id] then report{ state = "clear", id = id } end
-  end
-  shown = now
   view.checked, view.cost = os.time(), tonumber(cost)
-  report{ state = "idle", app = "support",
-          msg = mine .. (mine == 1 and " ticket needs you" or " tickets need you")
-            .. ", " .. #list .. " open or waiting" }
+  report_items(true)
   render()
 end
 
-poll()
-rex.every(every, poll)
-if export_command then
-  local function exports()
-    view.exports = running_exports()
-    render()
+-- Every 30 seconds: which tickets have a session open or an export running,
+-- so a ticket you start on leaves "Needs you" without waiting for a check.
+local function under_way_refresh()
+  if export_command then view.exports = running_exports() end
+  for _, t in ipairs((state and state.tickets) or {}) do
+    t.session = rex.args.workspace and session_open(rex.args.workspace .. " " .. t.ticket) or nil
   end
-  exports()
-  rex.every(30, exports)
+  report_items(false)
+  render()
 end
+under_way_refresh()
+rex.every(30, under_way_refresh)
+refresh_shifts()
+poll()
+-- Check when the interval for now has passed since the last check, so going
+-- on call shortens the wait at once. A failed check waits a full interval too.
+rex.every(15, function()
+  if view.busy then return end
+  refresh_shifts()
+  if os.time() - (view.last_try or 0) >= interval() then poll() end
+end)
 rex.every(15, render)   -- keeps the countdown and ages current
 -- rex do prints a "listening" line once the script is set up; draw over it.
 rex.after(0.5, render)

@@ -265,6 +265,11 @@ require("support_inbox").setup{
   -- The watcher's settings.
   args = {
     every = 900,                       -- seconds between checks
+    -- on_call_every = 300,            -- example: check more often while on call
+    -- working_every = 300,            -- ...and while you're working on a ticket
+    -- on_call = true,                 -- read your on-call shifts from incident.io
+    -- on_call_hours = "10-16",        -- example: or, on call these local hours...
+    -- on_call_days = "mon-fri",       -- ...on these days
     front_host = "app.frontapp.com",   -- CHANGE: your Front workspace's host, e.g. acme.frontapp.com
     -- model = "haiku",                -- the model for the checks
     -- front_mcp = "claude_ai_Front_MCP",   -- the Front server's name in tool names (mcp__<name>__...)
