@@ -189,6 +189,14 @@ require("launch").setup{
       label = "plan-time",
       prompt = "/plan-time {time}",
     },
+    -- A summary of the work log (worklog.lua, below), by a skill of yours.
+    {
+      title = "Summarize my work log", workspace = "notes", key = "ctrl+space>l",
+      inputs = { { name = "span", title = "Which span?",
+                   choices = { "this week", "last week", "this month", "this quarter" } } },
+      label = "worklog",
+      prompt = "/worklog summary {span}",
+    },
   },
 
   -- Time zones for investigation windows: { name, hours from UTC }.
@@ -331,4 +339,34 @@ require("dashboard").setup{
 require("plan_pane").setup{
   key = "ctrl+space>p",                -- Claude: Show or Hide Plan Pane
   -- width = 0.38,                     -- the pane's share of the width
+}
+
+
+-- worklog (worklog.lua) -------------------------------------------------------
+--
+-- A markdown file per day of what you did, filled in by a headless Claude that
+-- sweeps your tools on a schedule. The prompt says what to collect: here a
+-- skill of yours (see worklog/README.md). Its answer is checked against a
+-- schema, and entries already in the day's file are skipped.
+
+require("worklog").setup{
+  watch_key = "ctrl+space>shift+l",    -- Claude: Show Work Log
+  -- key = "ctrl+space>g",             -- Claude: Sweep Work Log Now
+  dir = "~/Documents/worklog",         -- one file per day, YYYY-MM-DD.md
+  prompt = "/worklog sweep {date}",    -- {date}, {start} and {end} (UTC) are filled in
+  -- Section order in each day's file; the sweep picks from these.
+  kinds = { "Pull requests", "Reviews", "Support", "Chat", "Issues", "Other" },
+  -- The only tools the sweep may use: keep them read-only.
+  tools = {
+    "Bash(gh search prs:*)",
+    "mcp__claude_ai_Slack__slack_search_public_and_private",
+    "mcp__claude_ai_Linear__list_issues",
+  },
+  args = {
+    every = 3600,                      -- seconds between sweeps of today
+    hours = "8-18",                    -- local hours to sweep in
+    -- weekends = true,                -- sweep on weekends too
+    -- model = "sonnet",               -- the model for sweeps
+    -- path = "~/.local/share/mise/shims",   -- example: more folders to find claude and your CLIs in
+  },
 }
