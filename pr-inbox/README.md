@@ -44,7 +44,8 @@ you. Each PR's card says where its first pass is: queued, running, posted, its v
 posted nothing, held for you, with the supervisor (see the reviews workflow's `supervisor`), or
 stuck waiting on you in its session. When a review records how many
 things it left unverified (`open` in its record), the card adds "N unverified" in yellow, so a soft
-verdict doesn't read like a solid one.
+verdict doesn't read like a solid one. A review's result shows within 15 seconds of being
+recorded; the watcher doesn't wait for its next check.
 
 - **Limits:** at most `max` run at once, and `per_repo["owner/repo"]` (or `per_repo.default`) per
   repository. The rest are queued until a check finds room. A run counts while its Claude reports

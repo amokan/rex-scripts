@@ -52,7 +52,7 @@ end
 local function kind_of(windows)
   for _, w in ipairs(windows) do
     local label = w.label or ""
-    if label == "pr-review-inbox" or label == "support-inbox" then return "watcher" end
+    if label == "pr-review-inbox" or label == "support-inbox" or label == "inbox" then return "watcher" end
     if label:match("^review .+#%d+$") then return "review" end
   end
   for _, w in ipairs(windows) do

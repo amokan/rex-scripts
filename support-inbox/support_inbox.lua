@@ -43,6 +43,12 @@
 --               get their own color, e.g. highlight=fix
 --   path        folders to search for claude before the usual ones,
 --               <dir>[:<dir>...] (in init.lua, a string or a list)
+--   export_command
+--               the program that runs a ticket's export, such as
+--               export.sh. A running process of it (or a script by that
+--               name that an interpreter runs) whose command line holds the
+--               ticket's ID marks the ticket "export running", with the last
+--               line of the process's output file when it writes to one.
 --
 -- Needs Claude Code signed in with the Front connector, and a state folder at
 -- ~/.local/state/rex-workflows (made if missing).
@@ -85,19 +91,25 @@ if rex.args == nil then
     end
   end
 
+  -- The session with a tab, or a pane, labelled label. The watcher's pane
+  -- keeps its label in the combined inbox (inbox.lua), where the tab is shared.
   local function session_with_tab(label)
     local list = rex.call("session.attach_all", { event_scope = "session" })
     for _, s in ipairs((list and list.sessions) or {}) do
       local view = rex.session.view{ session_id = s.session_id }
       for _, w in ipairs((view and view.windows) or {}) do
         if w.label == label then return s.session_id end
+        for _, layer in ipairs(w.layers or {}) do
+          for _, b in ipairs(layer.blocks or {}) do
+            if b.label == label then return s.session_id end
+          end
+        end
       end
     end
   end
 
-  local function ensure_watcher()
-    local existing = session_with_tab(TAB)
-    if existing then return existing end
+  -- The watcher's pane, for session.create or session.new_split.
+  local function watcher_block()
     if not opts.inbox then error("support_inbox.setup needs `inbox`, a Front inbox ID", 0) end
     if not opts.workspace then error("support_inbox.setup needs `workspace`, a launch workspace", 0) end
     local args = { inbox = opts.inbox }
@@ -111,13 +123,16 @@ if rex.args == nil then
     table.sort(names)
     local line = "rex do " .. shell_quote(SCRIPT)
     for _, k in ipairs(names) do line = line .. " " .. shell_quote(k .. "=" .. tostring(args[k])) end
+    return { flavor = "com.superlogical.terminal.shell", label = TAB,
+             options = { cwd = HOME, initial_input = line .. "\r" } }
+  end
+
+  local function ensure_watcher()
+    local existing = session_with_tab(TAB)
+    if existing then return existing end
     local s, err = rex.call("session.create", {
       label = opts.label,
-      initial_windows = { {
-        window_label = TAB,
-        layout = { block = { flavor = "com.superlogical.terminal.shell", label = TAB,
-          options = { cwd = HOME, initial_input = line .. "\r" } } },
-      } },
+      initial_windows = { { window_label = TAB, layout = { block = watcher_block() } } },
     })
     if s == nil then error(err, 0) end
     return s.session_id
@@ -225,6 +240,11 @@ if rex.args == nil then
     end,
   }
 
+  -- For the combined inbox (inbox.lua).
+  M.TAB = TAB
+  M.watcher_block = watcher_block
+  M.prompts = function() return opts.prompts end
+
   function M.setup(user)
     for k, v in pairs(user or {}) do
       if not KNOWN[k] then error("support_inbox.setup: unknown option " .. k, 2) end
@@ -262,6 +282,7 @@ do
 end
 
 local picker = rex.args.picker_key
+local export_command = rex.args.export_command
 
 -- Terminal UI ----------------------------------------------------------------
 
@@ -507,9 +528,14 @@ local function render()
   local out = {}
   local tickets = (state and state.tickets) or {}
   local me = state and state.me
-  local mine, rest = {}, {}
+  -- Tickets waiting on the customer need nothing until the customer replies,
+  -- which opens them again, so they're only counted; one with a running
+  -- export still gets a card.
+  local mine, rest, waiting = {}, {}, 0
   for _, t in ipairs(tickets) do
-    if needs_me(t, me) then mine[#mine + 1] = t else rest[#rest + 1] = t end
+    if needs_me(t, me) then mine[#mine + 1] = t
+    elseif t.category == "waiting" and not (view.exports and view.exports[t.ticket]) then waiting = waiting + 1
+    else rest[#rest + 1] = t end
   end
   local newest = function(a, b) return a.updated_at > b.updated_at end
   table.sort(mine, newest)
@@ -517,7 +543,8 @@ local function render()
 
   local count = (#mine > 0 and paint(C.bold .. C.yellow, "● " .. #mine) .. paint(C.dim, " need you")
       or paint(C.bold .. C.green, "✓ none need you"))
-    .. paint(C.dim, "   ○ " .. #rest .. " more open or waiting")
+    .. (#rest > 0 and paint(C.dim, "   ○ " .. #rest .. " more open") or "")
+    .. (waiting > 0 and paint(C.dim, "   ⏸ " .. waiting .. (w >= 110 and " waiting on customer" or " waiting")) or "")
   local timing = view.busy and paint(C.cyan, "⟳ " .. view.busy)
     or (view.checked and (paint(C.dim, "next check in " .. countdown(view.checked + every) .. "  ")
       .. paint(C.cyan, bar((os.time() - view.checked) / every, 8))) or "")
@@ -538,13 +565,20 @@ local function render()
       spread("   " .. paint(C.blue, "↗ " .. link(front_url(t), short_url(front_url(t)))),
         t.session and (paint(C.green, "▶ session open") .. " ") or "", w),
     }
+    local ex = view.exports and view.exports[t.ticket]
+    if ex then
+      local head = "⇣ " .. (ex.count > 1 and (ex.count .. " exports") or "export") .. " running " .. ex.elapsed
+      local card = blocks[#blocks]
+      card[#card + 1] = "   " .. paint(C.cyan, head)
+        .. (ex.progress and paint(C.dim, " · " .. fit(ex.progress, math.max(w - 7 - len(head), 4))) or "")
+    end
   end
   if #mine > 0 then
     blocks[#blocks + 1] = { "", rule("Needs you", w, C.bold .. C.yellow) }
     for _, t in ipairs(mine) do ticket(t, "●", C.yellow) end
   end
   if #rest > 0 then
-    blocks[#blocks + 1] = { "", rule("Open or waiting", w, C.dim) }
+    blocks[#blocks + 1] = { "", rule("Open", w, C.dim) }
     for _, t in ipairs(rest) do ticket(t, "○", C.dim) end
   end
   stack(out, h, blocks, function(k)
@@ -553,6 +587,70 @@ local function render()
   end)
   recent(out, w, h - #out)
   draw(out, h)
+end
+
+-- Running exports ---------------------------------------------------------------
+
+-- "1-02:03:04", "02:03:04" or "03:04" (ps etime) -> "1d2h", "2h03m", "3m".
+local function elapsed(e)
+  local d, h, m, s = e:match("^(%d+)%-(%d+):(%d+):(%d+)$")
+  if not d then h, m, s = e:match("^(%d+):(%d+):(%d+)$") end
+  if not h then m, s = e:match("^(%d+):(%d+)$") end
+  d, h, m = tonumber(d) or 0, tonumber(h) or 0, tonumber(m) or 0
+  if d > 0 then return d .. "d" .. h .. "h" end
+  if h > 0 then return string.format("%dh%02dm", h, m) end
+  return math.max(m, 1) .. "m"
+end
+
+-- The last non-empty line of a file, without a leading "12:34:56Z " time.
+local function last_line(path)
+  local f = io.open(path, "rb")
+  if f == nil then return nil end
+  local size = f:seek("end")
+  f:seek("set", math.max(size - 4096, 0))
+  local tail = f:read("*a") or ""
+  f:close()
+  local line
+  for l in tail:gmatch("[^\r\n]+") do if l:match("%S") then line = l end end
+  return line and (line:gsub("^%d%d:%d%d:%d%dZ?%s+", ""))
+end
+
+-- ticket ID -> { count, oldest elapsed time, progress line }, for each ticket
+-- with an export_command process whose command line has the ticket's ID.
+local function running_exports()
+  if not export_command or state == nil then return {} end
+  local r = rex.exec({ "ps", "-axo", "pid=,etime=,command=" }, { env = { PATH = PATH }, timeout = 5 })
+  if r == nil or not r.ok then return {} end
+  local found = {}
+  -- The program itself, or the script an interpreter (bash, python3) runs:
+  -- the first or second word ends with export_command. A shell command that
+  -- only mentions it, such as a grep of its log, doesn't count.
+  local function is_export(command)
+    local first, second = command:match("^(%S+)%s*(%S*)")
+    for _, word in ipairs{ first or "", second or "" } do
+      if word:sub(-#export_command) == export_command then return true end
+    end
+    return false
+  end
+  for line in r.stdout:gmatch("[^\n]+") do
+    local pid, etime, command = line:match("^%s*(%d+)%s+(%S+)%s+(.*)$")
+    if command and is_export(command) then
+      for _, t in ipairs(state.tickets or {}) do
+        local at = command and command:find(t.ticket, 1, true)
+        if at and not command:sub(at + #t.ticket, at + #t.ticket):match("%d") then
+          local e = found[t.ticket] or { count = 0 }
+          e.count = e.count + 1
+          if e.elapsed == nil then e.elapsed = elapsed(etime) end
+          -- Where it writes its output, e.g. a nohup log.
+          local o = rex.exec({ "lsof", "-a", "-p", pid, "-d", "1", "-Fn" }, { env = { PATH = PATH }, timeout = 5 })
+          local out = o and o.ok and o.stdout:match("\nn(/[^\n]+)")
+          if out and not out:match("^/dev/") then e.progress = last_line(out) or e.progress end
+          found[t.ticket] = e
+        end
+      end
+    end
+  end
+  return found
 end
 
 -- Whether a launch session is open for a ticket, found by its tab label.
@@ -634,6 +732,14 @@ end
 
 poll()
 rex.every(every, poll)
+if export_command then
+  local function exports()
+    view.exports = running_exports()
+    render()
+  end
+  exports()
+  rex.every(30, exports)
+end
 rex.every(15, render)   -- keeps the countdown and ages current
 -- rex do prints a "listening" line once the script is set up; draw over it.
 rex.after(0.5, render)

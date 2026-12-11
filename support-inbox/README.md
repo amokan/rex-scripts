@@ -9,8 +9,10 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
   with its ticket ID. A ticket **needs you** when its status category is open and it's assigned to
   you or to nobody: Rex shows those as waiting on you. The rest are listed for reference. It logs
   new tickets, status changes, and tickets that were resolved.
-  Its terminal shows a board, redrawn after each check: the tickets that need you, then the rest,
-  each with its Front link, plus when it checks next, what the last check cost, and recent changes.
+  Its terminal shows a board, redrawn after each check: the tickets that need you, then the other
+  open tickets, each with its Front link, plus when it checks next, what the last check cost, and
+  recent changes. Tickets waiting on the customer are only counted in the header: they need
+  nothing until the customer replies, which opens them again. The picker still lists them.
 - **Claude: Pick Support Tickets…** lists the tickets from the watcher's last check, those that
   need you first. Tick some, pick a prompt (for example "look into it" or "draft a reply"), then
   start a Claude session for each, or stage them with the prompt typed and waiting for Return.
@@ -59,6 +61,19 @@ prints what the picker would list.
 | `front_host` | `app.frontapp.com` | the host in ticket links; your workspace's, such as `acme.frontapp.com`, opens it directly |
 | `front_mcp` | `claude_ai_Front_MCP` | the Front MCP server's name in Claude Code's tool names (`mcp__<name>__<tool>`); the default is the claude.ai connector |
 | `highlight` | none | a [Lua pattern](https://www.lua.org/manual/5.1/manual.html#5.4.1); ticket statuses whose lower-case name matches get their own color, e.g. `"fix"` |
+| `export_command` | none | the program that runs a ticket's export, such as `"export.sh"`; see below |
 | `path` | none | folders searched for `claude` before Homebrew's, `/usr/local/bin`, `~/.local/bin` and `~/bin`: a list, or one string of folders separated by `:` |
 
 The watcher stops with Ctrl-C, when its terminal closes, or when the Rex server restarts.
+
+### Running exports
+
+With `export_command` set, the watcher looks every 30 seconds for running processes of that
+program whose command line holds a ticket's ID, for example
+`bash ./export.sh --manifest runs/TKT-123.tsv`. The program has to be the command
+itself, or the script an interpreter such as `bash` runs: a command that only mentions it, such as
+`grep export.sh`, doesn't count. The ticket's card then says
+"⇣ export running" and for how long. When the process writes to a file, such as a log it was
+started with `nohup … > TKT-123.log`, the card adds that file's last line. A ticket ID only
+matches whole: `TKT-12` doesn't match `TKT-123`. The PR review inbox and this one can also share
+one session; see [inbox](../inbox/).

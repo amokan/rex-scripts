@@ -130,21 +130,26 @@ if rex.args == nil then
     end
   end
 
-  -- The session with a tab labelled `label`, if any.
+  -- The session with a tab, or a pane, labelled `label`, if any. The
+  -- watcher's pane keeps its label in the combined inbox (inbox.lua), where
+  -- the tab is shared.
   local function session_with_tab(label)
     local list = rex.call("session.attach_all", { event_scope = "session" })
     for _, s in ipairs((list and list.sessions) or {}) do
       local view = rex.session.view{ session_id = s.session_id }
       for _, w in ipairs((view and view.windows) or {}) do
         if w.label == label then return s.session_id end
+        for _, layer in ipairs(w.layers or {}) do
+          for _, b in ipairs(layer.blocks or {}) do
+            if b.label == label then return s.session_id end
+          end
+        end
       end
     end
   end
 
-  -- The watcher's session, started if it isn't running. Doesn't switch to it.
-  local function ensure_watcher()
-    local existing = session_with_tab(TAB)
-    if existing then return existing end
+  -- The watcher's pane, for session.create or session.new_split.
+  local function watcher_block()
     local args = {}
     for k, v in pairs(opts.args) do args[k] = v end
     -- So the watcher can say which key acts on what it lists.
@@ -156,13 +161,17 @@ if rex.args == nil then
     for k in pairs(args) do names[#names + 1] = k end
     table.sort(names)
     for _, k in ipairs(names) do line = line .. " " .. shell_quote(k .. "=" .. tostring(args[k])) end
+    return { flavor = "com.superlogical.terminal.shell", label = TAB,
+             options = { cwd = HOME, initial_input = line .. "\r" } }
+  end
+
+  -- The watcher's session, started if it isn't running. Doesn't switch to it.
+  local function ensure_watcher()
+    local existing = session_with_tab(TAB)
+    if existing then return existing end
     local s, err = rex.call("session.create", {
       label = opts.label,
-      initial_windows = { {
-        window_label = TAB,
-        layout = { block = { flavor = "com.superlogical.terminal.shell", label = TAB,
-          options = { cwd = HOME, initial_input = line .. "\r" } } },
-      } },
+      initial_windows = { { window_label = TAB, layout = { block = watcher_block() } } },
     })
     if s == nil then error(err, 0) end
     return s.session_id
@@ -596,6 +605,10 @@ if rex.args == nil then
     end,
   }
 
+  -- For the combined inbox (inbox.lua).
+  M.TAB = TAB
+  M.watcher_block = watcher_block
+
   function M.setup(user)
     for k, v in pairs(user or {}) do
       if not KNOWN[k] then error("pr_inbox.setup: unknown option " .. k, 2) end
@@ -855,6 +868,32 @@ end
 local shown = {}       -- record id -> "repo#N"
 local auto_said = {}   -- PR url -> the first-pass status last logged
 
+-- First-pass reviews: start what's due, and keep PRs whose first pass was
+-- posted (which takes them out of GitHub's list) until you review them.
+-- Returns the PRs to show: those waiting, then those extra ones.
+local function first_passes(prs)
+  local res, aerr = rex.invoke("claude_pr_auto_review", { prs = prs })
+  if res == nil then
+    event("failed", "first passes: " .. tostring(aerr))
+    return prs
+  end
+  local all = {}
+  for _, p in ipairs(prs) do all[#all + 1] = p end
+  for _, p in ipairs(res.extra or {}) do all[#all + 1] = p end
+  local statuses = res.statuses or {}
+  for _, p in ipairs(all) do
+    p.auto = statuses[p.url]
+    local text = p.auto and p.auto.text
+    if text and text ~= auto_said[p.url] then
+      event(p.auto.posted and "updated" or "info", p.repo .. "#" .. p.number .. " " .. text)
+    end
+    auto_said[p.url] = text
+  end
+  return all
+end
+
+local waiting = {}   -- the PRs GitHub listed as waiting at the last check
+
 local function poll()
   local prs, err = review_requests(scope, bots)
   if prs == nil then
@@ -866,25 +905,8 @@ local function poll()
   end
   failure = nil
 
-  -- First-pass reviews: start what's due, and keep PRs whose first pass was
-  -- posted (which takes them out of GitHub's list) until you review them.
-  if auto then
-    local res, aerr = rex.invoke("claude_pr_auto_review", { prs = prs })
-    if res then
-      for _, p in ipairs(res.extra or {}) do prs[#prs + 1] = p end
-      local statuses = res.statuses or {}
-      for _, p in ipairs(prs) do
-        p.auto = statuses[p.url]
-        local text = p.auto and p.auto.text
-        if text and text ~= auto_said[p.url] then
-          event(p.auto.posted and "updated" or "info", p.repo .. "#" .. p.number .. " " .. text)
-        end
-        auto_said[p.url] = text
-      end
-    else
-      event("failed", "first passes: " .. tostring(aerr))
-    end
-  end
+  waiting = prs
+  if auto then prs = first_passes(prs) end
 
   local checkouts = rex.invoke("claude_review_checkouts") or {}
   local now = {}
@@ -929,6 +951,42 @@ end
 render()
 poll()
 rex.every(every, poll)
-rex.every(15, render)   -- keeps the countdown and ages current
+
+-- Every 15 seconds: redraw, which keeps the countdown and ages current, and
+-- when a first pass recorded something (the log grew), show it now rather
+-- than at the next check.
+local AUTO_LOG = (os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")) .. "/rex-workflows/pr-auto-reviews.jsonl"
+local log_size
+local function log_grew()
+  local f = io.open(AUTO_LOG, "rb")
+  if f == nil then return false end
+  local n = f:seek("end")
+  f:close()
+  local grew = log_size ~= nil and n ~= log_size
+  log_size = n
+  return grew
+end
+rex.every(15, function()
+  if auto and log_grew() and checked then
+    local before = {}
+    for _, p in ipairs(items) do before[p.url] = p end
+    local fresh, missing = first_passes(waiting), false
+    for _, p in ipairs(fresh) do
+      local b = before[p.url]
+      if b then p.checkout, p.session = b.checkout, b.session else missing = true end
+    end
+    if missing then
+      local checkouts = rex.invoke("claude_review_checkouts") or {}
+      for _, p in ipairs(fresh) do
+        if before[p.url] == nil then
+          p.checkout = checkouts[p.owner_repo:lower()] ~= nil
+          p.session = session_open(p.repo .. "#" .. p.number)
+        end
+      end
+    end
+    items = fresh
+  end
+  render()
+end)
 -- rex do prints a "listening" line once the script is set up; draw over it.
 rex.after(0.5, render)

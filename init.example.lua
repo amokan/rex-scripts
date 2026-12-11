@@ -269,8 +269,24 @@ require("support_inbox").setup{
     -- model = "haiku",                -- the model for the checks
     -- front_mcp = "claude_ai_Front_MCP",   -- the Front server's name in tool names (mcp__<name>__...)
     -- highlight = "urgent",           -- example: color statuses whose name contains this
+    -- export_command = "export.sh",   -- example: a running export.sh with a ticket's ID in
+                                       -- its command line marks that ticket "export running"
     -- path = "~/.local/share/mise/shims",   -- example: more folders to find claude in
   },
+}
+
+
+-- inbox (inbox.lua) -----------------------------------------------------------
+--
+-- The PR review inbox and the support inbox in one session, PRs on top and
+-- tickets below, and one picker for both. Needs the pr_inbox and
+-- support_inbox blocks above. Watchers already running in their own sessions
+-- move into it; their own keys keep working.
+
+require("inbox").setup{
+  key = "ctrl+space>a",                -- Claude: Pick From Inbox…
+  watch_key = "ctrl+space>shift+a",    -- Claude: Show Inbox
+  -- ratio = 0.5,                      -- the PR board's share of the height
 }
 
 
