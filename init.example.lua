@@ -87,6 +87,21 @@ require("review").setup{
   -- scope = "me",
   -- clipboard = { "pbpaste" },        -- prints the clipboard; e.g. { "wl-paste" } on Linux
   -- path = { "~/.local/share/mise/shims" },   -- example: more folders to find commands in
+
+  -- Optional: unattended reviews (`claude_review auto=true`), which the PR
+  -- inbox's auto_review starts. The first message, more claude arguments (a
+  -- list: each item is one argument), and environment variables for Claude.
+  -- Allow only the one command that posts, and make that command refuse
+  -- anything but a comment review. Auto runs also get REX_PR_AUTO_LOG, the
+  -- file where they record what they did, which the PR inbox reads.
+  -- auto_prompt = "/my-review {url} unattended",
+  -- auto_flags = { "--allowedTools", "Bash(~/bin/post-review.sh:*)" },
+  -- auto_env = { POST_DRY_RUN = "1" },
+  -- Optional: a long-running Claude that checks each unattended review's
+  -- draft before it posts. Auto runs start it, and get its name as
+  -- REX_PR_SUPERVISOR.
+  -- supervisor = { prompt = "/my-supervisor", dir = "~/code",
+  --                flags = { "--allowedTools", "Bash(~/bin/approve.sh:*)" } },
 }
 
 
@@ -191,6 +206,7 @@ require("launch").setup{
 require("pr_inbox").setup{
   key = "ctrl+space>w",                -- Claude: Pick PR Reviews…
   watch_key = "ctrl+space>shift+w",    -- Claude: Show PR Review Inbox
+  -- hold_key = "ctrl+space>h",        -- Claude: Hold Posting… (with auto_review)
 
   -- The watcher's settings. The picker uses scope, bots and path too.
   args = {
@@ -201,6 +217,12 @@ require("pr_inbox").setup{
     -- cleanup = true,                 -- remove worktrees of approved, merged and closed PRs
     -- path = "~/.local/share/mise/shims",   -- example: more folders to find gh in
   },
+
+  -- Optional: an unattended first-pass review of each new head commit of the
+  -- PRs waiting on you, with the reviews block's auto_prompt. At most `max`
+  -- run at once, and per_repo["owner/repo"] (or per_repo.default) per
+  -- repository; the rest wait for the next check. Leave it out to start none.
+  -- auto_review = { max = 3, per_repo = { default = 2, ["myorg/big-repo"] = 1 } },
 }
 
 

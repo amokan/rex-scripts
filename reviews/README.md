@@ -77,11 +77,56 @@ creating anything.
 | `setup` | none | `{ "owner/repo-glob", "command" }` rules run in the checkout before Claude starts |
 | `side_sessions` | none | named helpers for `claude_side`; see below |
 | `command` | `claude` | the program started, if you use a wrapper |
+| `auto_prompt` | none | the first message of an unattended review (`auto=true`); needed for those |
+| `auto_flags` | none | more `claude` arguments for unattended reviews, as a list (each item is one argument), e.g. `{ "--allowedTools", "Bash(~/bin/post-review.sh:*)" }` |
+| `auto_env` | none | environment variables for unattended reviews' Claude, e.g. `{ POST_DRY_RUN = "1" }` |
+| `supervisor` | none | a Claude that checks unattended reviews' drafts before they post; see below |
 | `path` | none | extra folders for finding commands. Rex runs actions with only the system folders on PATH; Homebrew, `/usr/local/bin`, `~/.local/bin` and `~/bin` are always added |
 
 Setup commands run in the checkout, not the worktree. Tools such as `docker compose` name their
 project after the folder, so running them in the worktree would start a second copy of everything.
 Claude starts even if the setup command fails, and its output stays in the pane.
+
+## Unattended reviews
+
+`rex do claude_review pr=OWNER/REPO#123 auto=true` opens the review session like any other, but
+starts Claude with `auto_prompt`, `auto_flags` and `auto_env`, and never asks anything: when
+several checkouts of the repository match, it stops with an error instead of asking which. The
+[PR review inbox](../pr-inbox/)'s `auto_review` setting starts these.
+
+What an unattended review may do is up to your review prompt and `auto_flags`. To let it post
+without a permission prompt, allow one command that posts (and that refuses anything but a
+comment review), not `gh` as a whole. Auto runs get `REX_PR_AUTO_LOG`: the file
+(`~/.local/state/rex-workflows/pr-auto-reviews.jsonl`) where that command records what it did,
+one JSON line per review with `repo`, `number`, `head`, `posted`, and for a posted review its
+`node_id`, `url` and `comments`. The PR review inbox reads it. They also get `REX_PR_HOLD_DIR`
+(`~/.local/state/rex-workflows/pr-holds`): a file there named `owner__repo__N` (lower case) means
+you'll post that PR's review yourself, so the posting command should refuse and record `held`
+instead. The inbox's Claude: Hold Posting… writes these files.
+
+### Supervisor
+
+With `supervisor` set, unattended reviews send their draft to one long-running Claude before they
+post or record anything, and it pushes back on claims without evidence. Its settings:
+
+| Key | Default | |
+|---|---|---|
+| `prompt` | (required) | its first message |
+| `name` | `pr-supervisor` | its Claude session name (`claude -n`), which reviews message it by |
+| `dir` | `~` | the folder it starts in |
+| `model` | the `model` setting | passed as `--model` |
+| `flags` | none | more `claude` arguments, as a list |
+
+An auto run starts the supervisor, in a session named "PR review supervisor", when no Claude of
+that name is running and no session has its tab. Claude: Show Review Supervisor
+(`claude_review_supervisor`) switches to it, starting it if needed. If you quit its Claude, close
+the session too, so the next run starts a new one.
+
+Auto runs get `REX_PR_SUPERVISOR` (its name) and `REX_PR_SUPERVISE_DIR`
+(`~/.local/state/rex-workflows/pr-supervise`). The supervisor gets the second as well. How a
+review hands over its draft, and what makes the posting command wait for approval, is up to your
+review prompt and posting command. A draft waiting on the supervisor is recorded with `awaiting`
+set, and the PR review inbox shows it.
 
 ## Side sessions
 

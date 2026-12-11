@@ -117,8 +117,8 @@ if rex.args == nil then
   local M = {}
   local SCRIPT = debug.getinfo(1, "S").source:gsub("^@", "")
   local TAB = "pr-review-inbox"
-  local opts = { key = nil, watch_key = nil, args = {}, label = "PR review inbox" }
-  local KNOWN = { key = true, watch_key = true, args = true, label = true }
+  local opts = { key = nil, watch_key = nil, hold_key = nil, args = {}, label = "PR review inbox", auto_review = nil }
+  local KNOWN = { key = true, watch_key = true, hold_key = true, args = true, label = true, auto_review = true }
 
   local function shell_quote(s)
     return "'" .. s:gsub("'", "'\\''") .. "'"
@@ -149,6 +149,7 @@ if rex.args == nil then
     for k, v in pairs(opts.args) do args[k] = v end
     -- So the watcher can say which key acts on what it lists.
     if opts.key then args.picker_key = opts.key:gsub(">", " ") end
+    if opts.auto_review then args.auto = true end
     args.path = path_arg(args.path)
     local line = "rex do " .. shell_quote(SCRIPT)
     local names = {}
@@ -250,14 +251,370 @@ if rex.args == nil then
     end,
   }
 
+  -- First-pass reviews -----------------------------------------------------
+  --
+  -- With auto_review set, the watcher runs claude_pr_auto_review on every
+  -- check. Each PR waiting on you gets an unattended review (claude_review
+  -- auto=true) of each new head commit, within the limits: auto_review.max at
+  -- once in all, and auto_review.per_repo["owner/repo"] (or .default) per
+  -- repository. The review records what it did in AUTO_LOG (see review.lua).
+  -- Posting a review takes the PR out of GitHub's "review requested" list, so
+  -- PRs with a posted first pass stay on the board until you review them
+  -- yourself or they close.
+
+  local STATE_DIR = (os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")) .. "/rex-workflows"
+  local AUTO_STATE = STATE_DIR .. "/pr-auto-review.json"
+  local AUTO_LOG = STATE_DIR .. "/pr-auto-reviews.jsonl"
+  -- One file per held PR (<owner>__<repo>__<n>, lower case): you post that PR's
+  -- review yourself. The command that posts first passes must check it; see
+  -- the reviews workflow's README.
+  local HOLD_DIR = STATE_DIR .. "/pr-holds"
+
+  local function hold_path(owner_repo, number)
+    return HOLD_DIR .. "/" .. (owner_repo:gsub("/", "__") .. "__" .. number):lower()
+  end
+
+  local function is_held(owner_repo, number)
+    local f = io.open(hold_path(owner_repo, number), "r")
+    if f then f:close() end
+    return f ~= nil
+  end
+  -- A run counts as busy this long after it starts, before its Claude reports.
+  local STARTING = 600
+
+  local function read_file(path)
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local s = f:read("*a")
+    f:close()
+    return s
+  end
+
+  local function decode(s)
+    local ok, v = pcall(rex.json.decode, s)
+    if ok then return v end
+  end
+
+  -- "owner/repo#n" (lower case) -> { heads = { [sha] = last record },
+  -- ids = { [review node id] = true }, first_post = ISO time of the first post }
+  local function read_log()
+    local out = {}
+    for line in (read_file(AUTO_LOG) or ""):gmatch("[^\n]+") do
+      local r = decode(line)
+      if type(r) == "table" and r.repo and r.number and r.head then
+        local key = (r.repo .. "#" .. r.number):lower()
+        local e = out[key] or { heads = {}, ids = {} }
+        e.heads[r.head] = r
+        if r.posted and r.node_id then
+          e.ids[r.node_id] = true
+          e.first_post = e.first_post or r.at
+        end
+        out[key] = e
+      end
+    end
+    return out
+  end
+
+  local me
+  local function login()
+    if me == nil then
+      local r = run({ "gh", "api", "user", "-q", ".login" }, { timeout = 15 })
+      if not (r and r.ok) then error("gh api user failed", 0) end
+      me = r.stdout:gsub("%s+$", "")
+    end
+    return me
+  end
+
+  -- The state of the Claude in a session, from its program status, or nil.
+  local function claude_state(session_id)
+    local view = rex.session.view{ session_id = session_id }
+    for _, w in ipairs((view and view.windows) or {}) do
+      for _, layer in ipairs(w.layers or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          local st = rex.block.call("com.superlogical.terminal", "program_status",
+            { session_id = session_id, block_id = b.block_id })
+          for _, r in ipairs((st and st.records) or {}) do
+            if (r.id == nil or r.id == "") and r.effective_app == "claude-code" then return r.state end
+          end
+        end
+      end
+    end
+  end
+
+  local function limit_for(owner_repo)
+    local per = opts.auto_review.per_repo or {}
+    for k, v in pairs(per) do
+      if k ~= "default" and k:lower() == owner_repo then return v end
+    end
+    return per.default or 2
+  end
+
+  -- What a recorded outcome says on the board. `open` counts what the review
+  -- left unverified, so a soft verdict never reads like a solid one.
+  local function outcome(r)
+    local open = tonumber(r.open) or 0
+    local unverified = open > 0 and (", " .. open .. " unverified") or ""
+    if r.posted then
+      return { text = "🤖 first pass posted (" .. (r.comments or 0) .. " comments" .. unverified .. ")",
+               url = r.url, posted = true }
+    end
+    if r.refused then return { text = "🤖 post refused; see its session" } end
+    if r.held then return { text = "🤖 first pass held: its comments wait in its session" .. unverified } end
+    if r.dry_run and r.comments then
+      return { text = "🤖 dry run: would post " .. r.comments .. " comments" .. unverified }
+    end
+    -- The verdict's first sentence, e.g. "YES, approve once X is verified".
+    local verdict = r.verdict and r.verdict:match("^%**([^.]+)") or "nothing to post"
+    return { text = "🤖 first pass: " .. verdict .. unverified, soft = open > 0 }
+  end
+
+  rex.action{
+    name = "claude_pr_auto_review",
+    title = "Claude: Run First-Pass PR Reviews",
+    description = "Start unattended first-pass reviews of the PRs waiting on you, within the limits.",
+    category = "Claude",
+    args = {
+      prs = "array?",       -- the PRs waiting on you, as the watcher found them
+      dry_run = "boolean?", -- only say what it would start
+    },
+    run = function(ctx, args)
+      if not opts.auto_review then error("auto_review isn't set in pr_inbox.setup", 0) end
+      local prs = args.prs
+      if prs == nil then
+        local err
+        prs, err = review_requests(opts.args.scope or "me", opts.args.bots == true)
+        if prs == nil then error("gh: " .. err, 0) end
+      end
+      local my_login = login()
+      local state = decode(read_file(AUTO_STATE) or "") or {}
+      state.prs = state.prs or {}
+      local log = read_log()
+      local now = os.time()
+
+      -- The PRs waiting on you, then those with a first pass that left
+      -- GitHub's list because of it.
+      local order, cands = {}, {}
+      for _, p in ipairs(prs) do
+        cands[p.url] = { pr = p }
+        order[#order + 1] = p.url
+      end
+      for url, rec in pairs(state.prs) do
+        if not cands[url] and rec.pr then
+          cands[url] = { pr = rec.pr, extra = true }
+          order[#order + 1] = url
+        end
+      end
+
+      local statuses, extra, want = {}, {}, {}
+      local busy = { total = 0, repo = {} }
+      for _, url in ipairs(order) do
+        local c, p = cands[url], cands[url].pr
+        local rec = state.prs[url]
+        local repo = p.owner_repo:lower()
+        local lg = log[(repo .. "#" .. p.number):lower()] or { heads = {}, ids = {} }
+        local r = run({ "gh", "pr", "view", url, "--json", "headRefOid,isDraft,state,reviews" }, { timeout = 20 })
+        local v = r and r.ok and decode(r.stdout)
+        if type(v) ~= "table" then
+          statuses[url] = { text = "🤖 couldn't read the PR" }
+          if c.extra then extra[#extra + 1] = p end
+        else
+          -- A review of your own, submitted after the first pass.
+          local reviewed = false
+          for _, rv in ipairs(v.reviews or {}) do
+            if rv.author and rv.author.login == my_login and rv.state ~= "PENDING" and not lg.ids[rv.id]
+                and lg.first_post and (rv.submittedAt or "") > lg.first_post then
+              reviewed = true
+            end
+          end
+          if v.state ~= "OPEN" or (c.extra and (reviewed or not lg.first_post)) then
+            state.prs[url] = nil
+          else
+            if c.extra then extra[#extra + 1] = p end
+            if rec then rec.pr = p end
+            local head = v.headRefOid
+            local done = lg.heads[head]
+            -- A draft with the supervisor: the review isn't done, and it still
+            -- holds its place, since pushback can send it back to work.
+            local waiting = done ~= nil and done.awaiting ~= nil
+            if waiting then done = nil end
+            local sid = session_with_tab("review " .. p.repo .. "#" .. p.number)
+            local cstate = sid and claude_state(sid)
+            local mine = rec and rec.started_head == head and not done
+            local running = mine and sid ~= nil
+              and (cstate == "working" or waiting or now - (rec.started_at or 0) < STARTING)
+            if running then
+              busy.total = busy.total + 1
+              busy.repo[repo] = (busy.repo[repo] or 0) + 1
+            end
+            if v.isDraft then statuses[url] = { text = "draft: no first pass" }
+            elseif done then statuses[url] = outcome(done)
+            elseif mine and sid and cstate == "blocked" then statuses[url] = { text = "🤖 first pass stuck: needs you in its session" }
+            elseif running and waiting and cstate ~= "working" then
+              statuses[url] = { text = "🤖 first pass with the supervisor" }
+            elseif running then statuses[url] = { text = "🤖 first pass running" }
+            elseif mine and sid then statuses[url] = { text = "🤖 first pass ended without a result" }
+            elseif mine then statuses[url] = { text = "🤖 first pass closed before a result" }
+            elseif sid then statuses[url] = { text = "🤖 session open: no first pass of the new head" }
+            else want[#want + 1] = { url = url, pr = p, head = head } end
+          end
+        end
+      end
+
+      local max = opts.auto_review.max or 3
+      for _, w in ipairs(want) do
+        local repo = w.pr.owner_repo:lower()
+        if busy.total >= max or (busy.repo[repo] or 0) >= limit_for(repo) then
+          statuses[w.url] = { text = "🤖 first pass queued" }
+        elseif args.dry_run then
+          statuses[w.url] = { text = "🤖 would start a first pass" }
+          busy.total = busy.total + 1
+          busy.repo[repo] = (busy.repo[repo] or 0) + 1
+        else
+          local res, err = rex.invoke("claude_review", { pr = w.url, auto = true })
+          if res and res.session_id and not res.existing then
+            state.prs[w.url] = { pr = w.pr, started_head = w.head, started_at = now }
+            statuses[w.url] = { text = "🤖 first pass running", started = true }
+            busy.total = busy.total + 1
+            busy.repo[repo] = (busy.repo[repo] or 0) + 1
+          else
+            statuses[w.url] = { text = "🤖 first pass didn't start: " .. tostring(err or "a session is open") }
+          end
+        end
+      end
+
+      for _, url in ipairs(order) do
+        local p = cands[url].pr
+        if statuses[url] and is_held(p.owner_repo, p.number) then statuses[url].held = true end
+      end
+
+      if not args.dry_run then
+        run{ "mkdir", "-p", STATE_DIR }
+        local f = io.open(AUTO_STATE, "w")
+        if f then
+          f:write(rex.json.encode(state))
+          f:close()
+        end
+      end
+      return { statuses = statuses, extra = extra }
+    end,
+  }
+
+  -- Holding a PR ------------------------------------------------------------
+
+  -- "https://github.com/o/r/pull/12" or "o/r#12" -> { owner_repo, number, url }
+  local function parse_pr(text)
+    text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local owner, repo, n = text:match("github%.com/([%w._-]+)/([%w._-]+)/pull/(%d+)")
+    if owner == nil then owner, repo, n = text:match("^([%w._-]+)/([%w._-]+)#(%d+)$") end
+    if owner == nil then return nil end
+    return { owner_repo = owner .. "/" .. repo, number = tonumber(n),
+             url = "https://github.com/" .. owner .. "/" .. repo .. "/pull/" .. n }
+  end
+
+  -- The PR a review session is for: its "review <repo>#N" tab, and the GitHub
+  -- origin of the folder its terminal is in (the PR's worktree).
+  local function pr_of_session(session_id)
+    rex.call("session.attach_all", { event_scope = "session" })
+    local view = rex.session.view{ session_id = session_id }
+    for _, w in ipairs((view and view.windows) or {}) do
+      local n = (w.label or ""):match("^review [%w._-]+#(%d+)$")
+      for _, layer in ipairs((n and w.layers) or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          local p = rex.block.call("com.superlogical.terminal", "process",
+            { session_id = session_id, block_id = b.block_id })
+          local cwd = p and ((p.foreground and p.foreground.cwd) or (p.child and p.child.cwd))
+          local r = cwd and run({ "git", "-C", cwd, "remote", "get-url", "origin" }, { timeout = 5 })
+          local repo = r and r.ok and r.stdout:gsub("%s+$", ""):gsub("%.git$", ""):match("github%.com[:/](.+)$")
+          if repo then return parse_pr(repo .. "#" .. n) end
+        end
+      end
+    end
+  end
+
+  rex.action{
+    name = "claude_pr_hold",
+    title = "Claude: Hold Posting…",
+    description = "Stop first-pass reviews posting on a PR, so you post its review yourself. Run it again to release.",
+    category = "Claude",
+    args = {
+      pr = "string?",         -- a PR link or owner/repo#N; default: this review session's PR, else asks
+      release = "boolean?",   -- true: release the hold
+    },
+    run = function(ctx, args)
+      local pr
+      if args.pr then
+        pr = parse_pr(args.pr)
+        if pr == nil then error(args.pr .. ": not a GitHub pull request link", 0) end
+      elseif ctx.session_id then
+        pr = pr_of_session(ctx.session_id)
+      end
+      if pr == nil then
+        -- Not in a review session: pick from the inbox, first passes included.
+        local prs = review_requests(opts.args.scope or "me", opts.args.bots == true) or {}
+        local state = decode(read_file(AUTO_STATE) or "") or {}
+        local seen = {}
+        for _, p in ipairs(prs) do seen[p.url] = true end
+        for url, rec in pairs(state.prs or {}) do
+          if not seen[url] and rec.pr then prs[#prs + 1] = rec.pr end
+        end
+        local items = {}
+        for _, p in ipairs(prs) do
+          items[#items + 1] = { id = p.url, title = p.title, icon = "branch",
+            subtitle = p.repo .. "#" .. p.number .. " · " .. p.author,
+            detail = is_held(p.owner_repo, p.number) and "held: you post" or nil }
+        end
+        local url = rex.ui.pick{ title = "Hold posting on which PR?", placeholder = "Filter, or paste a PR link",
+          items = items, allow_other = true }
+        if url == nil then return end
+        pr = parse_pr(type(url) == "table" and url.text or url)
+        if pr == nil then error("not a GitHub pull request link", 0) end
+      end
+
+      local path = hold_path(pr.owner_repo, pr.number)
+      local name = pr.owner_repo .. "#" .. pr.number
+      local release = args.release
+      if release == nil and is_held(pr.owner_repo, pr.number) then
+        -- Already held: from a key or the palette, offer to release it.
+        if ctx.origin ~= "key" and ctx.origin ~= "palette" then return { pr = pr.url, held = true } end
+        local choice = rex.ui.pick{ title = name .. " is held for you", items = {
+          { id = "keep", title = "Keep holding it", subtitle = "First passes won't post on it", icon = "hand.raised" },
+          { id = "release", title = "Release it", subtitle = "First passes post on it again", icon = "arrow.uturn.backward" },
+        } }
+        if choice ~= "release" then return { pr = pr.url, held = true } end
+        release = true
+      end
+      if release then
+        run{ "rm", "-f", path }
+        return { pr = pr.url, held = false }
+      end
+      run{ "mkdir", "-p", HOLD_DIR }
+      local f = io.open(path, "w")
+      if f == nil then error("can't write " .. path, 0) end
+      f:write(os.date("!%Y-%m-%dT%H:%M:%SZ") .. "\n")
+      f:close()
+      return { pr = pr.url, held = true }
+    end,
+  }
+
   function M.setup(user)
     for k, v in pairs(user or {}) do
       if not KNOWN[k] then error("pr_inbox.setup: unknown option " .. k, 2) end
       opts[k] = v
     end
+    if opts.auto_review ~= nil and opts.auto_review ~= false then
+      if type(opts.auto_review) ~= "table" then
+        error("pr_inbox.setup: auto_review is a table, e.g. { max = 3, per_repo = { default = 2 } }", 2)
+      end
+      for k in pairs(opts.auto_review) do
+        if k ~= "max" and k ~= "per_repo" then error("pr_inbox.setup: unknown auto_review option " .. k, 2) end
+      end
+    else
+      opts.auto_review = nil
+    end
     set_path(opts.args.path)
     if opts.key then rex.bind(opts.key, "claude_pr_inbox") end
     if opts.watch_key then rex.bind(opts.watch_key, "claude_pr_inbox_watch") end
+    if opts.hold_key then rex.bind(opts.hold_key, "claude_pr_hold") end
     return M
   end
 
@@ -271,6 +628,7 @@ local prepare = rex.args.prepare == true
 local cleanup = rex.args.cleanup ~= false
 local scope = rex.args.scope or "me"
 local bots = rex.args.bots == true
+local auto = rex.args.auto == true
 local picker = rex.args.picker_key
 set_path(rex.args.path)
 
@@ -428,14 +786,20 @@ local function render()
   local cards = {}
   for _, p in ipairs(items) do
     local tag = ""
-    if p.session then tag = paint(C.green, "▶ session open") .. " "
-    elseif not p.checkout then tag = paint(C.red, "✗ no local checkout") .. " " end
+    if p.auto and p.auto.held then tag = paint(C.yellow, "✋ held: you post") .. " " end
+    if p.session then tag = tag .. paint(C.green, "▶ session open") .. " "
+    elseif not p.checkout then tag = tag .. paint(C.red, "✗ no local checkout") .. " " end
     cards[#cards + 1] = { item = true, "",
       spread(" " .. paint(C.yellow, "●") .. " " .. paint(C.bold, p.repo .. "#" .. p.number),
         paint(C.dim, p.author .. " · " .. ago(epoch(p.created_at))) .. " ", w),
       "   " .. fit(p.title, w - 4),
       spread("   " .. paint(C.blue, "↗ " .. link(p.url, short_url(p.url))), tag, w),
     }
+    if p.auto then
+      local card = cards[#cards]
+      local style = (p.auto.posted and C.magenta) or (p.auto.soft and C.yellow) or C.dim
+      card[#card + 1] = "   " .. paint(style, fit(p.auto.text, w - 4))
+    end
   end
   stack(out, h, cards, function(k)
     return paint(C.dim, fit(" + " .. k .. " more, listed by "
@@ -488,7 +852,8 @@ end
 
 -- Checking -------------------------------------------------------------------
 
-local shown = {}   -- record id -> "repo#N"
+local shown = {}       -- record id -> "repo#N"
+local auto_said = {}   -- PR url -> the first-pass status last logged
 
 local function poll()
   local prs, err = review_requests(scope, bots)
@@ -500,6 +865,27 @@ local function poll()
     return
   end
   failure = nil
+
+  -- First-pass reviews: start what's due, and keep PRs whose first pass was
+  -- posted (which takes them out of GitHub's list) until you review them.
+  if auto then
+    local res, aerr = rex.invoke("claude_pr_auto_review", { prs = prs })
+    if res then
+      for _, p in ipairs(res.extra or {}) do prs[#prs + 1] = p end
+      local statuses = res.statuses or {}
+      for _, p in ipairs(prs) do
+        p.auto = statuses[p.url]
+        local text = p.auto and p.auto.text
+        if text and text ~= auto_said[p.url] then
+          event(p.auto.posted and "updated" or "info", p.repo .. "#" .. p.number .. " " .. text)
+        end
+        auto_said[p.url] = text
+      end
+    else
+      event("failed", "first passes: " .. tostring(aerr))
+    end
+  end
+
   local checkouts = rex.invoke("claude_review_checkouts") or {}
   local now = {}
   for _, p in ipairs(prs) do

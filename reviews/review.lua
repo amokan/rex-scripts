@@ -32,6 +32,19 @@
 --     side_sessions = {
 --       data = { dir = "~/code/data-tools", command = "claude" },
 --     },
+--
+--     -- Optional unattended reviews (`claude_review auto=true`, which the PR
+--     -- inbox watcher uses): the first message, extra claude arguments (a
+--     -- list, each one argument), and environment variables for Claude.
+--     auto_prompt = "/my-review {url} unattended",
+--     auto_flags = { "--allowedTools", "Bash(~/bin/post-review.sh:*)" },
+--     auto_env = { POST_DRY_RUN = "1" },
+--
+--     -- Optional: a supervisor Claude that unattended reviews send their draft
+--     -- to before posting (claude_review_supervisor opens it). Auto runs start
+--     -- it when it isn't running, and get its name as REX_PR_SUPERVISOR.
+--     supervisor = { prompt = "/my-supervisor", name = "pr-supervisor",
+--                    dir = "~", model = nil, flags = {} },
 --   }
 --
 -- Needs: gh (logged in), git, and a checkout of the PR's repository under
@@ -75,7 +88,22 @@ local opts = {
   setup = {},
   side_sessions = {},
   path = {},
+  auto_prompt = nil,
+  auto_flags = {},
+  auto_env = {},
+  supervisor = nil,
 }
+
+-- Where unattended reviews record what they posted, one JSON line each, and
+-- where the PR inbox keeps a file for each PR you're posting yourself. Auto
+-- runs get them as REX_PR_AUTO_LOG and REX_PR_HOLD_DIR. With a supervisor, auto
+-- runs and the supervisor get REX_PR_SUPERVISE_DIR, where drafts wait for it.
+local STATE_DIR = (os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")) .. "/rex-workflows"
+local AUTO_LOG = STATE_DIR .. "/pr-auto-reviews.jsonl"
+local HOLD_DIR = STATE_DIR .. "/pr-holds"
+local SUPERVISE_DIR = STATE_DIR .. "/pr-supervise"
+-- The supervisor's tab label, which finds its session.
+local SUPERVISOR_TAB = "pr supervisor"
 
 -- Helpers --------------------------------------------------------------------
 
@@ -160,17 +188,22 @@ local function show_session(ctx, session_id)
   pcall(rex.client.queue, "session.select", { session_id = session_id })
 end
 
--- The session holding a review, found by its tab label ("review <repo>#N").
--- The session's own label can't be used: a Claude that's told to name its Rex
--- session renames it. Also lets this connection reach every session.
-local function review_session(key)
+-- The session with a tab labelled label. The session's own label can't be
+-- used: a Claude that's told to name its Rex session renames it. Also lets this
+-- connection reach every session.
+local function session_with_tab(label)
   local list = rex.call("session.attach_all", { event_scope = "session" })
   for _, s in ipairs((list and list.sessions) or {}) do
     local view = rex.session.view{ session_id = s.session_id }
     for _, w in ipairs((view and view.windows) or {}) do
-      if w.label == "review " .. key then return s.session_id end
+      if w.label == label then return s.session_id end
     end
   end
+end
+
+-- The session holding a review, found by its tab label ("review <repo>#N").
+local function review_session(key)
+  return session_with_tab("review " .. key)
 end
 
 -- Pull requests ----------------------------------------------------------------
@@ -321,18 +354,40 @@ local function review_worktree(checkout, pr)
   return wt
 end
 
--- The line typed into the review's shell.
-local function review_line(pr, checkout)
+-- The line typed into the review's shell. auto: an unattended review, with
+-- auto_prompt, auto_flags and auto_env.
+local function review_line(pr, checkout, auto)
   local name = pr.owner .. "/" .. pr.repo
   local template = rule_for(opts.prompts, name) or opts.prompt
+  if auto then template = opts.auto_prompt end
   local prompt = template:gsub("{url}", function() return pr.url end)
   if opts.worktree_note then
     prompt = prompt .. " " .. opts.worktree_note:gsub("{checkout}", function() return shorten(checkout) end)
   end
 
   local line = opts.command
+  if auto then
+    local env = { REX_PR_AUTO_LOG = AUTO_LOG, REX_PR_HOLD_DIR = HOLD_DIR }
+    if opts.supervisor then
+      env.REX_PR_SUPERVISOR = opts.supervisor.name or "pr-supervisor"
+      env.REX_PR_SUPERVISE_DIR = SUPERVISE_DIR
+    end
+    for k, v in pairs(opts.auto_env) do env[k] = v end
+    local names = {}
+    for k in pairs(env) do names[#names + 1] = k end
+    table.sort(names)
+    local vars = {}
+    for _, k in ipairs(names) do vars[#vars + 1] = k .. "=" .. shell_quote(tostring(env[k])) end
+    line = table.concat(vars, " ") .. " " .. line
+  end
   if opts.model then line = line .. " --model " .. shell_quote(opts.model) end
   for f in (opts.flags or ""):gmatch("%S+") do line = line .. " " .. shell_quote(f) end
+  if auto then
+    for _, f in ipairs(opts.auto_flags) do line = line .. " " .. shell_quote(f) end
+    -- Options such as --allowedTools take several values and would swallow
+    -- the prompt; "--" ends them.
+    line = line .. " --"
+  end
   line = line .. " " .. shell_quote(prompt)
 
   local setup = rule_for(opts.setup, name)
@@ -342,6 +397,71 @@ local function review_line(pr, checkout)
   end
   return line
 end
+
+-- Supervisor -----------------------------------------------------------------
+
+-- Whether a Claude session named name is running. Claude Code keeps a file for
+-- each running session, <config>/sessions/<pid>.json, that holds its name.
+local function claude_running(name)
+  local dir = (os.getenv("CLAUDE_CONFIG_DIR") or (HOME .. "/.claude")) .. "/sessions"
+  local r = run{ "ls", dir }
+  if r == nil or not r.ok then return false end
+  for file in r.stdout:gmatch("[^\n]+") do
+    if file:match("^%d+%.json$") then
+      local f = io.open(dir .. "/" .. file)
+      local text = f and f:read("*a")
+      if f then f:close() end
+      local ok, s = pcall(rex.json.decode, text or "")
+      if ok and type(s) == "table" and s.name == name and s.pid then
+        local alive = run{ "kill", "-0", tostring(s.pid) }
+        if alive and alive.ok then return true end
+      end
+    end
+  end
+  return false
+end
+
+-- Start the supervisor unless it's running, and return its session (nil when
+-- it was already running outside Rex). A tab that's there without a running
+-- Claude is left alone: its Claude may still be starting.
+local function ensure_supervisor()
+  local sup = opts.supervisor
+  local name = sup.name or "pr-supervisor"
+  local sid = session_with_tab(SUPERVISOR_TAB)
+  if sid or claude_running(name) then return sid end
+
+  local line = "REX_PR_SUPERVISE_DIR=" .. shell_quote(SUPERVISE_DIR) .. " " .. opts.command
+    .. " -n " .. shell_quote(name)
+  local model = sup.model or opts.model
+  if model then line = line .. " --model " .. shell_quote(model) end
+  for _, f in ipairs(sup.flags or {}) do line = line .. " " .. shell_quote(f) end
+  line = line .. " -- " .. shell_quote(sup.prompt)
+
+  run{ "mkdir", "-p", SUPERVISE_DIR }
+  local s, err = rex.call("session.create", {
+    label = "PR review supervisor",
+    initial_windows = { {
+      window_label = SUPERVISOR_TAB,
+      layout = { block = { flavor = SHELL, label = name,
+        options = { cwd = expand(sup.dir or "~"), initial_input = line .. "\r" } } },
+    } },
+  })
+  if s == nil then error("can't start the review supervisor: " .. tostring(err), 0) end
+  return s.session_id
+end
+
+rex.action{
+  name = "claude_review_supervisor",
+  title = "Claude: Show Review Supervisor",
+  description = "Switch to the Claude that checks unattended reviews before they post, starting it if needed.",
+  category = "Claude",
+  run = function(ctx)
+    if not opts.supervisor then error("supervisor isn't set in review.setup", 0) end
+    local sid = ensure_supervisor()
+    if sid then show_session(ctx, sid) end
+    return { session_id = sid, name = opts.supervisor.name or "pr-supervisor" }
+  end,
+}
 
 -- Action ---------------------------------------------------------------------
 
@@ -356,8 +476,13 @@ rex.action{
     prepare = "boolean?",   -- only create or update the worktree; no session
     stage = "boolean?",     -- open the session with the review command typed
                             -- but not run; press Return in it to start
+    auto = "boolean?",      -- an unattended review, with auto_prompt, auto_flags
+                            -- and auto_env; never asks anything
   },
   run = function(ctx, args)
+    if args.auto and not opts.auto_prompt then
+      error("auto=true needs auto_prompt in review.setup", 0)
+    end
     local pr
     if args.pr then
       pr = parse_pr(args.pr)
@@ -381,20 +506,24 @@ rex.action{
         .. table.concat(opts.project_roots, ", ") .. " with that origin. Clone it: " .. clone_hint(pr), 0)
     end
     local checkout = checkouts[1]
-    if #checkouts > 1 then
+    if #checkouts > 1 and args.auto then
+      error("several checkouts of " .. pr.owner .. "/" .. pr.repo .. " are named " .. pr.repo
+        .. "; start this review yourself to pick one", 0)
+    elseif #checkouts > 1 then
       local items = {}
       for _, d in ipairs(checkouts) do items[#items + 1] = { id = d, title = shorten(d), icon = "folder" } end
       checkout = rex.ui.pick{ title = "Which checkout?", items = items }
       if checkout == nil then return end
     end
 
-    local line = review_line(pr, checkout)
+    local line = review_line(pr, checkout, args.auto)
     if args.dry_run then
       return { pr = pr.url, checkout = checkout, command = line }
     end
 
     local wt = review_worktree(checkout, pr)
     if args.prepare then return { pr = pr.url, worktree = wt, prepared = true } end
+    if args.auto and opts.supervisor then ensure_supervisor() end
 
     -- Run the review now, or (stage) leave its command at the prompt. A staged
     -- session reports "done" (program status), which Rex keeps after the
@@ -597,12 +726,31 @@ local KNOWN = {
   key = true, project_roots = true, project_depth = true, command = true,
   model = true, flags = true, prompt = true, prompts = true, setup = true,
   side_sessions = true, path = true, worktree_note = true, scope = true, clipboard = true,
+  auto_prompt = true, auto_flags = true, auto_env = true, supervisor = true,
 }
 
 function M.setup(user)
   for k, v in pairs(user or {}) do
     if not KNOWN[k] then error("review.setup: unknown option " .. k, 2) end
     opts[k] = v
+  end
+  if type(opts.auto_flags) ~= "table" then error("review.setup: auto_flags is a list of arguments", 2) end
+  if type(opts.auto_env) ~= "table" then error("review.setup: auto_env is a table of variables", 2) end
+  local sup = opts.supervisor
+  if sup ~= nil and sup ~= false then
+    if type(sup) ~= "table" or type(sup.prompt) ~= "string" then
+      error("review.setup: supervisor is a table with at least a prompt", 2)
+    end
+    for k in pairs(sup) do
+      if not ({ prompt = true, name = true, dir = true, model = true, flags = true })[k] then
+        error("review.setup: unknown supervisor option " .. k, 2)
+      end
+    end
+    if sup.flags ~= nil and type(sup.flags) ~= "table" then
+      error("review.setup: supervisor.flags is a list of arguments", 2)
+    end
+  else
+    opts.supervisor = nil
   end
   if opts.key then rex.bind(opts.key, "claude_review") end
   return M
