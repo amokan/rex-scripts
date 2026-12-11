@@ -295,7 +295,8 @@ require("support_inbox").setup{
 -- The PR review inbox and the support inbox in one session, PRs on top and
 -- tickets below, and one picker for both. Needs the pr_inbox and
 -- support_inbox blocks above. Watchers already running in their own sessions
--- move into it; their own keys keep working.
+-- move into it. With it set up, the two inboxes' own pickers and "Show … Inbox"
+-- actions start and show it, so their watch_key lines above can go.
 
 require("inbox").setup{
   key = "ctrl+space>a",                -- Claude: Pick From Inbox…

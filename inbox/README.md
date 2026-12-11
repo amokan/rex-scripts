@@ -6,8 +6,10 @@ One picker lists the PRs waiting on your review and the support tickets together
 
 - **Claude: Show Inbox** (`claude_inbox_watch`) switches to the `inbox` session, starting it if
   needed. A watcher already running in its own session is closed and started again here. Both
-  keep their state in files, so nothing is lost, and each watcher's own keys keep working: they
-  find its pane here.
+  keep their state in files, so nothing is lost.
+- **The two inboxes' own actions** (their pickers, and Claude: Show PR Review Inbox and Show
+  Support Inbox) start and show this session instead of a session of their own. Their
+  `watch_key` bindings aren't needed; their pickers' keys work as before.
 - **Claude: Pick From Inbox…** (`claude_inbox`) lists tickets that need you, then PRs, then the
   other open tickets. Tick any mix. For tickets, pick one of the support inbox's prompts. Then
   start or stage a session for each, as the two inboxes' own pickers do.

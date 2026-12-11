@@ -166,7 +166,12 @@ if rex.args == nil then
   end
 
   -- The watcher's session, started if it isn't running. Doesn't switch to it.
+  -- Set by a module that shows this watcher in its own session (inbox.lua):
+  -- a function that starts that session if needed and returns its ID.
+  local host = nil
+
   local function ensure_watcher()
+    if host then return host() end
     local existing = session_with_tab(TAB)
     if existing then return existing end
     local s, err = rex.call("session.create", {
@@ -608,6 +613,10 @@ if rex.args == nil then
   -- For the combined inbox (inbox.lua).
   M.TAB = TAB
   M.watcher_block = watcher_block
+
+  -- Show the watcher in another module's session, which `start` starts if
+  -- needed and returns: this module's actions then start or show that one.
+  function M.host_in(start) host = start end
 
   function M.setup(user)
     for k, v in pairs(user or {}) do

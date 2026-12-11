@@ -13,7 +13,9 @@
 -- "Claude: Show Inbox" (claude_inbox_watch) switches to the inbox session,
 -- starting it if needed. Watchers already running in their own sessions are
 -- closed and started again in it; their state is kept in files, so nothing is
--- lost. Each watcher's own keys keep working: they find its pane in the inbox.
+-- lost. Each inbox's own actions (its picker, "Show … Inbox") start and show
+-- this session instead of a watcher session of their own, so you can drop
+-- their watch_key bindings.
 --
 -- "Claude: Pick From Inbox…" (claude_inbox) lists the PRs waiting on your
 -- review and the support tickets together. Tick any mix; for tickets, pick a
@@ -171,6 +173,11 @@ function M.setup(user)
   end
   if opts.key then rex.bind(opts.key, "claude_inbox") end
   if opts.watch_key then rex.bind(opts.watch_key, "claude_inbox_watch") end
+  -- The two inboxes' own actions (their pickers, "Show … Inbox") start and
+  -- show this session, never a watcher session of their own.
+  local pr, support = inboxes()
+  pr.host_in(ensure)
+  support.host_in(ensure)
   return M
 end
 

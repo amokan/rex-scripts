@@ -3,7 +3,8 @@
 A watcher that keeps track of the pull requests waiting on your review, plus a picker for choosing
 which ones to review. Needs the [reviews](../reviews/) workflow for the picker and cleanup.
 
-- **The watcher** runs in its own Rex session (`PR review inbox`). Every few minutes it asks GitHub
+- **The watcher** runs in its own Rex session (`PR review inbox`), or in the
+  [inbox](../inbox/) session beside the support inbox when that's set up. Every few minutes it asks GitHub
   which open PRs request your review, or are assigned to you by someone else and not yet reviewed
   by you, and reports each as a status item, titled `repo#N` with the PR's title and author, so Rex
   shows the session as needing you. When a PR stops waiting on you

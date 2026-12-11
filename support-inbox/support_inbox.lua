@@ -150,7 +150,12 @@ if rex.args == nil then
              options = { cwd = HOME, initial_input = line .. "\r" } }
   end
 
+  -- Set by a module that shows this watcher in its own session (inbox.lua):
+  -- a function that starts that session if needed and returns its ID.
+  local host = nil
+
   local function ensure_watcher()
+    if host then return host() end
     local existing = session_with_tab(TAB)
     if existing then return existing end
     local s, err = rex.call("session.create", {
@@ -270,6 +275,10 @@ if rex.args == nil then
   M.TAB = TAB
   M.watcher_block = watcher_block
   M.prompts = function() return opts.prompts end
+
+  -- Show the watcher in another module's session, which `start` starts if
+  -- needed and returns: this module's actions then start or show that one.
+  function M.host_in(start) host = start end
 
   function M.setup(user)
     for k, v in pairs(user or {}) do

@@ -4,7 +4,9 @@ A watcher that keeps track of the open and waiting [Front](https://front.com) ti
 inbox, plus a picker for opening a Claude session on the ones you choose. Needs the
 [launch](../launch/) workflow, whose `claude_launch` action opens the sessions.
 
-- **The watcher** runs in its own Rex session (`support inbox`). Every 15 minutes it lists the
+- **The watcher** runs in its own Rex session (`support inbox`), or in the
+  [inbox](../inbox/) session beside the PR review inbox when that's set up. Every 15 minutes (see
+  `every`) it lists the
   inbox's tickets whose status is still open or waiting, and reports each as a status item titled
   with its ticket ID. A ticket **needs you** when its status category is open, it's assigned to
   you or to nobody, and nothing is under way on it: no session open for it and no export running.
