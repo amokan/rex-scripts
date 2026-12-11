@@ -12,6 +12,7 @@ and some also run a [Lua script](https://www.superlogical.com/rex/docs/automate/
 | [launch](launch/) | Open the right Claude session for a link or ticket on the clipboard, or for an investigation picked from your templates. The first message is typed in once Claude is ready. |
 | [pr-inbox](pr-inbox/) | Keeps track of the PRs waiting on your review, and a picker to start or stage review sessions for the ones you choose. |
 | [support-inbox](support-inbox/) | Keeps track of open and waiting Front tickets in a shared inbox, and a picker to start or stage a Claude session for the ones you choose. |
+| [plan-pane](plan-pane/) | A pane beside a Claude showing the plan it keeps, ticked off as it goes, and what it's doing now. One key shows or hides it. |
 | [dashboard](dashboard/) | Every Rex session as a card showing what its terminals (Claudes, watchers) are doing; click or press a number to go there. |
 
 ## Installing a workflow

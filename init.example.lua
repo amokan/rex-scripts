@@ -290,3 +290,16 @@ require("dashboard").setup{
     { "^ENG%-%d+$", "linear" },
   },
 }
+
+
+-- plan-pane (plan_pane.lua) ---------------------------------------------------
+--
+-- Beside the focused Claude: the plan it keeps, ticked off as it goes, and
+-- what it's doing now. Press the key again, in either pane, to hide it. Tell
+-- Claude to keep the plan file (see plan-pane/README.md), for example in your
+-- CLAUDE.md.
+
+require("plan_pane").setup{
+  key = "ctrl+space>p",                -- Claude: Show or Hide Plan Pane
+  -- width = 0.38,                     -- the pane's share of the width
+}
