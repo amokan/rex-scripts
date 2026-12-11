@@ -97,6 +97,7 @@ require("review").setup{
   -- auto_prompt = "/my-review {url} unattended",
   -- auto_flags = { "--allowedTools", "Bash(~/bin/post-review.sh:*)" },
   -- auto_env = { POST_DRY_RUN = "1" },
+  -- auto_env_rules = { { "acme/api", { POST_DRY_RUN = "0" } } },   -- example: post for this repo only
   -- Optional: a long-running Claude that checks each unattended review's
   -- draft before it posts. Auto runs start it, and get its name as
   -- REX_PR_SUPERVISOR.

@@ -39,6 +39,9 @@
 --     auto_prompt = "/my-review {url} unattended",
 --     auto_flags = { "--allowedTools", "Bash(~/bin/post-review.sh:*)" },
 --     auto_env = { POST_DRY_RUN = "1" },
+--     -- { "owner/repo-glob", { VAR = value } } rules over auto_env; the first
+--     -- matching rule's variables replace auto_env's.
+--     auto_env_rules = { { "acme/api", { POST_DRY_RUN = "0" } } },
 --
 --     -- Optional: a supervisor Claude that unattended reviews send their draft
 --     -- to before posting (claude_review_supervisor opens it). Auto runs start
@@ -91,6 +94,7 @@ local opts = {
   auto_prompt = nil,
   auto_flags = {},
   auto_env = {},
+  auto_env_rules = {},
   supervisor = nil,
 }
 
@@ -373,6 +377,7 @@ local function review_line(pr, checkout, auto)
       env.REX_PR_SUPERVISE_DIR = SUPERVISE_DIR
     end
     for k, v in pairs(opts.auto_env) do env[k] = v end
+    for k, v in pairs(rule_for(opts.auto_env_rules, name) or {}) do env[k] = v end
     local names = {}
     for k in pairs(env) do names[#names + 1] = k end
     table.sort(names)
@@ -726,7 +731,7 @@ local KNOWN = {
   key = true, project_roots = true, project_depth = true, command = true,
   model = true, flags = true, prompt = true, prompts = true, setup = true,
   side_sessions = true, path = true, worktree_note = true, scope = true, clipboard = true,
-  auto_prompt = true, auto_flags = true, auto_env = true, supervisor = true,
+  auto_prompt = true, auto_flags = true, auto_env = true, auto_env_rules = true, supervisor = true,
 }
 
 function M.setup(user)
@@ -736,6 +741,11 @@ function M.setup(user)
   end
   if type(opts.auto_flags) ~= "table" then error("review.setup: auto_flags is a list of arguments", 2) end
   if type(opts.auto_env) ~= "table" then error("review.setup: auto_env is a table of variables", 2) end
+  for _, rule in ipairs(opts.auto_env_rules) do
+    if type(rule) ~= "table" or type(rule[1]) ~= "string" or type(rule[2]) ~= "table" then
+      error("review.setup: auto_env_rules are { \"owner/repo-glob\", { VAR = value } } rules", 2)
+    end
+  end
   local sup = opts.supervisor
   if sup ~= nil and sup ~= false then
     if type(sup) ~= "table" or type(sup.prompt) ~= "string" then

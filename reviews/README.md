@@ -80,6 +80,7 @@ creating anything.
 | `auto_prompt` | none | the first message of an unattended review (`auto=true`); needed for those |
 | `auto_flags` | none | more `claude` arguments for unattended reviews, as a list (each item is one argument), e.g. `{ "--allowedTools", "Bash(~/bin/post-review.sh:*)" }` |
 | `auto_env` | none | environment variables for unattended reviews' Claude, e.g. `{ POST_DRY_RUN = "1" }` |
+| `auto_env_rules` | none | `{ "owner/repo-glob", { VAR = value } }` rules; the first that matches the PR's repo replaces those variables of `auto_env`, e.g. `{ { "acme/api", { POST_DRY_RUN = "0" } } }` to post for one repo only |
 | `supervisor` | none | a Claude that checks unattended reviews' drafts before they post; see below |
 | `path` | none | extra folders for finding commands. Rex runs actions with only the system folders on PATH; Homebrew, `/usr/local/bin`, `~/.local/bin` and `~/bin` are always added |
 
