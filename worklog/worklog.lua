@@ -485,8 +485,8 @@ local function render()
   draw(out, h)
 end
 
--- Report a program status record (OSC 7501), so the dashboard shows the
--- watcher. Text is stripped of control characters, which the protocol refuses.
+-- Report a program status record (OSC 7501), so Rex shows the watcher's
+-- state. Text is stripped of control characters, which the protocol refuses.
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local function b64(s)
   return ((s:gsub(".", function(c)

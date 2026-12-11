@@ -305,32 +305,6 @@ require("inbox").setup{
 }
 
 
--- dashboard (dashboard.lua) ---------------------------------------------------
---
--- Every Rex session as a card, with what its Claudes and watchers are doing.
--- Click a card or press its number to go there.
---
--- Clicking a card needs Remote Control on in the Rex app (Settings > General
--- > Client Info). The number keys work without it.
-
-require("dashboard").setup{
-  key = "ctrl+space>d",                -- Claude: Dashboard
-  number_keys = "ctrl+space",          -- ctrl+space, then 1..9: go to card 1..9 from any pane;
-                                       -- a whole key, not just modifiers
-
-  -- CHANGE to match your launch routes: what kind of work each launch session
-  -- is, from its label. { Lua pattern, kind }; the first match wins. ticket,
-  -- investigation, slack and linear have their own symbol, and any other kind
-  -- is shown by name. PR reviews and the inbox watchers need no rule.
-  kinds = {
-    { "^TKT%-%d+$", "ticket" },
-    { "^inv ", "investigation" },
-    { "^slack ", "slack" },
-    { "^ENG%-%d+$", "linear" },
-  },
-}
-
-
 -- plan-pane (plan_pane.lua) ---------------------------------------------------
 --
 -- Beside the focused Claude: the plan it keeps, ticked off as it goes, and
