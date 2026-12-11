@@ -34,7 +34,9 @@
 --     },
 --
 --     -- Investigation templates. Each input is asked for in turn; a `window`
---     -- input offers time windows and fills in times in `timezones`.
+--     -- input offers time windows and fills in times in `timezones`, and a
+--     -- `choices` input offers its list (you can type something else). `key`
+--     -- (optional) starts that investigation directly.
 --     investigations = {
 --       { title = "Errors for a customer project", workspace = "data",
 --         inputs = { { name = "ref", title = "Project ref" }, { name = "window", window = true } },
@@ -321,6 +323,14 @@ local function describe_window(seconds, words)
 end
 
 local function ask_input(input)
+  if input.choices then
+    local items = {}
+    for _, c in ipairs(input.choices) do items[#items + 1] = { id = c, title = c } end
+    local v = rex.ui.pick{ title = input.title or input.name, placeholder = "Pick one, or type your own",
+      items = items, allow_other = true }
+    if type(v) == "table" then return v.text end
+    return v
+  end
   if input.window then
     local items = {}
     for _, w in ipairs(opts.windows) do items[#items + 1] = { id = w[1], title = w[3], icon = "clock" } end
@@ -394,6 +404,9 @@ function M.setup(user)
   end
   if opts.open_key then rex.bind(opts.open_key, "claude_open") end
   if opts.investigate_key then rex.bind(opts.investigate_key, "claude_investigate") end
+  for i, inv in ipairs(opts.investigations) do
+    if inv.key then rex.bind(inv.key, "claude_investigate", { template = i }) end
+  end
   return M
 end
 

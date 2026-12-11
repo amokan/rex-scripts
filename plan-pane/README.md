@@ -49,6 +49,15 @@ Claude only keeps the file if you tell it to. For example, in `~/.claude/CLAUDE.
 
 Without a plan file the pane says so and shows only the activity.
 
+A Claude can open the pane beside itself, for example after writing a plan:
+
+```sh
+rex do claude_plan_pane show=true block="$REX_BLOCK"
+```
+
+`show=true` only shows the pane, leaving one that's already open alone, and `show=false` only hides
+it. Without `show` the action toggles.
+
 ## Activity
 
 The activity comes from Claude Code's transcript of the session. The pane finds it from the

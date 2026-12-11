@@ -20,6 +20,8 @@
 -- Telling Claude to keep the file, for example in your CLAUDE.md, is up to you.
 --
 -- Run the action again, from the Claude pane or the plan pane, to hide it.
+-- show=true only shows it (a Claude opens its own with `rex do claude_plan_pane
+-- show=true block=$REX_BLOCK`); show=false only hides it.
 -- The pane closes itself when the terminal it follows closes.
 
 local TERM = "com.superlogical.terminal"
@@ -64,6 +66,7 @@ if rex.args == nil then
     category = "Claude",
     args = {
       block = "string?",   -- the terminal to follow (default: the focused one)
+      show = "boolean?",   -- true: show it, or leave it shown; false: hide it, or leave it hidden
     },
     run = function(ctx, args)
       local target = args.block or ctx.block_id
@@ -73,15 +76,18 @@ if rex.args == nil then
       -- Run from the plan pane itself: hide it.
       for _, b in ipairs(blocks) do
         if b.block_id == target and (b.label or ""):sub(1, #LABEL) == LABEL then
+          if args.show == true then return { shown = true, existing = true } end
           return close(ctx.session_id, target)
         end
       end
       -- Already shown for this terminal: hide it.
       for _, b in ipairs(blocks) do
         if b.label == LABEL .. target then
+          if args.show == true then return { shown = true, existing = true } end
           return close(ctx.session_id, b.block_id)
         end
       end
+      if args.show == false then return { hidden = true } end
 
       local line = "rex do " .. shell_quote(SCRIPT) .. " " .. shell_quote("target=" .. target)
       local r, err = rex.call("session.new_split", {

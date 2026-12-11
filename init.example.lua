@@ -181,6 +181,14 @@ require("launch").setup{
       label = "inv {ref}",
       prompt = "/debug-project Project `{ref}`: {issue}. Look at {window}.",
     },
+    -- A template with its own key, and an input picked from a list.
+    {
+      title = "Plan a block of time", workspace = "notes", key = "ctrl+space>t",
+      inputs = { { name = "time", title = "How much time do you have?",
+                   choices = { "the next hour", "the next 2 hours", "the rest of the day" } } },
+      label = "plan-time",
+      prompt = "/plan-time {time}",
+    },
   },
 
   -- Time zones for investigation windows: { name, hours from UTC }.
