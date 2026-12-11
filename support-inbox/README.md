@@ -9,15 +9,15 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
   `every`) it lists the
   inbox's tickets whose status is still open or waiting, and reports each as a status item titled
   with its ticket ID. A ticket **needs you** when its status category is open, it's assigned to
-  you or to nobody, and nothing is under way on it: no session open for it and no export running.
+  you, or to nobody while you're on call (always, without on-call settings; see below), and nothing is under way on it: no session open for it and no export running.
   Rex shows those as waiting on you. Sessions and exports are checked every 30 seconds, so a
   ticket you start on moves to "Working on" without waiting for the next check. Each check also
   reads the newest messages of the tickets you're working on: when the customer wrote after the
   team's last reply, the ticket needs you again, with "↩ customer replied" on its card. The rest are
-  listed for reference. It logs new tickets, status changes, and tickets that were resolved.
+  listed for reference.
   Its terminal shows a board: the tickets that need you, then the ones you're working on, then
   the other open tickets, each with its Front link, plus when it checks next, what the last check cost, and
-  recent changes. Tickets waiting on the customer are only counted in the header: they need
+  in red any problem from the last 30 minutes, such as a failed on-call lookup. Tickets waiting on the customer are only counted in the header: they need
   nothing until the customer replies, which opens them again. The picker still lists them.
 - **Claude: Pick Support Tickets…** lists the tickets from the watcher's last check, those that
   need you first. Tick some, pick a prompt (for example "look into it" or "draft a reply"), then

@@ -27,8 +27,9 @@
 -- old, including those Front rules archived, and replaces the saved list.
 --
 -- A ticket "needs you" when its ticket status category is "open", it's
--- assigned to you or to nobody, and nothing is under way on it: no launch
--- session open for it and no export running. It's then a "blocked" status
+-- assigned to you, or to nobody while you're on call (always, without
+-- on-call settings), and nothing is under way on it: no launch session open
+-- for it and no export running. It's then a "blocked" status
 -- item in the watcher's terminal; other open and waiting tickets are "idle"
 -- items. One that would need you but has work under way is listed under
 -- "Working on", until the customer writes after the team's last reply: each
@@ -207,7 +208,11 @@ if rex.args == nil then
         open[t.ticket] = session_with_tab(opts.workspace .. " " .. t.ticket) ~= nil
       end
       -- Tickets that need you and have no session yet come first.
-      local function waits(t) return needs_me(t, state.me) and not open[t.ticket] end
+      local function waits(t)
+        -- The watcher's view, which knows whether you're on call and what's under way.
+        if t.needs ~= nil then return t.needs end
+        return needs_me(t, state.me) and not open[t.ticket]
+      end
       table.sort(list, function(a, b)
         local na, nb = waits(a), waits(b)
         if na ~= nb then return na end
@@ -453,24 +458,24 @@ local function rule(label, w, style)
   return paint(style, "── " .. label .. " ") .. paint(C.dim, string.rep("─", math.max(w - len(label) - 4, 0)))
 end
 
-local ICON = { new = { "✦", C.yellow }, updated = { "↻", C.cyan }, done = { "✓", C.green },
-               removed = { "−", C.green }, failed = { "✗", C.red }, info = { "·", C.dim } }
-local events = {}   -- the last few changes, oldest first
-local function event(kind, msg)
-  events[#events + 1] = { time = os.date("%H:%M"), kind = kind, msg = msg }
-  while #events > 8 do table.remove(events, 1) end
+-- Problems from the last 30 minutes that the cards don't show (a worktree
+-- that couldn't be made, a failed cleanup), oldest first.
+local problems = {}
+local function problem(msg)
+  problems[#problems + 1] = { at = os.time(), msg = msg }
+  while #problems > 5 do table.remove(problems, 1) end
 end
--- The newest events that fit in `room` rows, under a heading.
-local function recent(out, w, room)
-  local n = math.min(#events, room - 2)
+-- The current problems that fit in `room` rows, in red; nothing when none.
+local function show_problems(out, w, room)
+  local now, list = os.time(), {}
+  for _, p in ipairs(problems) do
+    if now - p.at < 1800 then list[#list + 1] = p end
+  end
+  local n = math.min(#list, room - 1)
   if n < 1 then return end
   out[#out + 1] = ""
-  out[#out + 1] = rule("Recent", w, C.dim)
-  for i = #events - n + 1, #events do
-    local e = events[i]
-    local icon = ICON[e.kind] or ICON.info
-    out[#out + 1] = " " .. paint(C.dim, e.time) .. "  " .. paint(icon[2], icon[1]) .. " "
-      .. fit(e.msg, w - 10)
+  for i = #list - n + 1, #list do
+    out[#out + 1] = paint(C.red, " ✗ " .. os.date("%H:%M", list[i].at) .. "  " .. fit(list[i].msg, w - 10))
   end
 end
 
@@ -659,7 +664,7 @@ local function refresh_shifts()
   if list == nil then
     shifts = shifts or {}
     shifts.failed = now
-    event("failed", "on-call lookup failed: " .. tostring(err):gsub("%s+", " "):sub(1, 120))
+    problem("on-call lookup failed: " .. tostring(err):gsub("%s+", " "):sub(1, 120))
     return
   end
   shifts = { checked = now, shifts = list }
@@ -704,11 +709,11 @@ local function on_call()
   return false, next_start
 end
 
--- "45m", "3h20m", "2d17h".
+-- "45m", "3h 20m", "2d 17h".
 local function span(d)
   d = math.max(d, 0)
-  if d >= 86400 then return math.floor(d / 86400) .. "d" .. math.floor(d % 86400 / 3600) .. "h" end
-  if d >= 3600 then return string.format("%dh%02dm", math.floor(d / 3600), math.floor(d % 3600 / 60)) end
+  if d >= 86400 then return math.floor(d / 86400) .. "d " .. math.floor(d % 86400 / 3600) .. "h" end
+  if d >= 3600 then return string.format("%dh %02dm", math.floor(d / 3600), math.floor(d % 3600 / 60)) end
   return math.max(math.floor(d / 60), 1) .. "m"
 end
 
@@ -740,10 +745,21 @@ local function under_way(t)
   return t.session or (view.exports and view.exports[t.ticket]) ~= nil
 end
 
--- Whether a ticket needs you now: it would (needs_me), and either nothing is
--- under way on it or the customer wrote after the team's last reply.
+-- Whether a ticket is yours to pick up: assigned to you, or unassigned while
+-- you're on call. Without on-call settings, unassigned tickets always are.
+local function yours(t, me)
+  if t.assignee == me then return true end
+  local _, source = known_shifts()
+  return source == nil or on_call()
+end
+
+-- Whether a ticket needs you now: it would (needs_me), and either you're
+-- working on it and the customer wrote after the team's last reply, or
+-- nothing is under way on it and it's yours to pick up.
 local function needs_now(t, me)
-  return needs_me(t, me) and (not under_way(t) or t.replied_at ~= nil)
+  if not needs_me(t, me) then return false end
+  if under_way(t) then return t.replied_at ~= nil end
+  return yours(t, me)
 end
 
 -- Seconds until the next check: the shortest that applies now.
@@ -766,8 +782,8 @@ local function render()
   -- export still gets a card.
   local mine, working, rest, waiting = {}, {}, {}, 0
   for _, t in ipairs(tickets) do
-    if needs_me(t, me) then
-      if needs_now(t, me) then mine[#mine + 1] = t else working[#working + 1] = t end
+    if needs_now(t, me) then mine[#mine + 1] = t
+    elseif needs_me(t, me) and under_way(t) then working[#working + 1] = t
     elseif t.category == "waiting" and not (view.exports and view.exports[t.ticket]) then waiting = waiting + 1
     else rest[#rest + 1] = t end
   end
@@ -784,13 +800,18 @@ local function render()
   local timing = view.busy and paint(C.cyan, "⟳ " .. view.busy)
     or (view.checked and (paint(C.dim, "next check in " .. countdown(view.checked + interval()) .. "  ")
       .. paint(C.cyan, bar((os.time() - view.checked) / interval(), 8))) or "")
-  local body = {
-    spread(count, timing, w - 4),
-    spread(keycap(picker or "Claude: Pick Support Tickets…") .. paint(C.dim, "  pick tickets to work on"),
-      view.cost and paint(C.dim, string.format("last check $%.3f", view.cost)) or "", w - 4),
-  }
-  local oc = on_call_line(w)
-  if oc then body[#body + 1] = oc end
+  -- Counts and timing; then whether you're on call, with the last check's
+  -- cost; then the picker's key.
+  local cost = view.cost and paint(C.dim, string.format("last check $%.3f", view.cost)) or ""
+  local pick = keycap(picker or "Claude: Pick Support Tickets…") .. paint(C.dim, "  pick tickets to work on")
+  local oc = on_call_line(w - vlen(cost) - 2)
+  local body = { spread(count, timing, w - 4) }
+  if oc then
+    body[#body + 1] = spread(oc, cost, w - 4)
+    body[#body + 1] = pick
+  else
+    body[#body + 1] = spread(pick, cost, w - 4)
+  end
   if view.failure then body[#body + 1] = paint(C.red, "✗ check failed: " .. fit(view.failure, w - 22)) end
   box(out, w, "SUPPORT INBOX", view.checked and ("checked " .. os.date("%H:%M", view.checked)) or nil, body)
 
@@ -831,7 +852,7 @@ local function render()
     return paint(C.dim, fit(" + " .. k .. " more, listed by "
       .. (picker or "Claude: Pick Support Tickets…"), w))
   end)
-  recent(out, w, h - #out)
+  show_problems(out, w, h - #out)
   draw(out, h)
 end
 
@@ -927,6 +948,9 @@ local function report_items(force)
   key = table.concat(key, ",")
   if not force and key == reported then return end
   reported = key
+  -- The pickers read this from the state file, so they agree with the board.
+  for _, t in ipairs(list) do t.needs = needs[t.ticket] == true end
+  save()
   local now, mine = {}, 0
   for _, t in ipairs(list) do
     local id = "ticket/" .. t.ticket:gsub("[^%w_.+-]", "-")
@@ -959,7 +983,6 @@ local function poll()
   view.busy = nil
   if result == nil then
     view.failure = tostring(cost)
-    event("failed", "Front check failed")
     report{ state = "error", app = "support", msg = "Front check failed; see the terminal" }
     render()
     return
@@ -967,10 +990,7 @@ local function poll()
   view.failure = nil
 
   -- The check lists every open or waiting ticket, so it replaces the list:
-  -- a ticket that was resolved, or moved to another inbox, drops out. Tickets
-  -- are matched by conversation, since a conversation's ticket ID can change.
-  local before = {}
-  if state then for _, t in ipairs(state.tickets) do before[t.conversation] = t end end
+  -- a ticket that was resolved, or moved to another inbox, drops out.
   -- A customer message newer than the team's last reply is unanswered.
   local replied = {}
   for _, a in ipairs(result.activity or {}) do
@@ -981,26 +1001,12 @@ local function poll()
   for _, t in ipairs(result.tickets) do
     if (t.category == "open" or t.category == "waiting") and not seen[t.conversation] then
       seen[t.conversation] = true
-      local b = before[t.conversation]
-      if b == nil then
-        if state then event("new", t.ticket .. "  " .. t.subject) end
-      elseif b.status ~= t.status then
-        event("updated", t.ticket .. "  " .. b.status .. " → " .. t.status)
-      elseif b.assignee ~= t.assignee then
-        event("updated", t.ticket .. "  assigned to " .. (t.assignee or "nobody"))
-      end
       t.session = rex.args.workspace and session_open(rex.args.workspace .. " " .. t.ticket) or nil
       -- Only tickets under way are read; on the others it doesn't matter,
       -- since they need you anyway.
       t.replied_at = replied[t.conversation]
-      if t.replied_at and not (b and b.replied_at == t.replied_at) then
-        event("new", t.ticket .. "  customer replied")
-      end
       list[#list + 1] = t
     end
-  end
-  for conversation, b in pairs(before) do
-    if not seen[conversation] then event("done", b.ticket .. "  no longer open or waiting here") end
   end
   state = { inbox = inbox, me = result.me, tickets = list,
             checked_at = os.date("!%Y-%m-%dT%H:%M:%SZ"), checked_at_local = os.date("%H:%M") }

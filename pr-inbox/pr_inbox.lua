@@ -765,24 +765,24 @@ local function rule(label, w, style)
   return paint(style, "── " .. label .. " ") .. paint(C.dim, string.rep("─", math.max(w - len(label) - 4, 0)))
 end
 
-local ICON = { new = { "✦", C.yellow }, updated = { "↻", C.cyan }, done = { "✓", C.green },
-               removed = { "−", C.green }, failed = { "✗", C.red }, info = { "·", C.dim } }
-local events = {}   -- the last few changes, oldest first
-local function event(kind, msg)
-  events[#events + 1] = { time = os.date("%H:%M"), kind = kind, msg = msg }
-  while #events > 8 do table.remove(events, 1) end
+-- Problems from the last 30 minutes that the cards don't show (a worktree
+-- that couldn't be made, a failed cleanup), oldest first.
+local problems = {}
+local function problem(msg)
+  problems[#problems + 1] = { at = os.time(), msg = msg }
+  while #problems > 5 do table.remove(problems, 1) end
 end
--- The newest events that fit in `room` rows, under a heading.
-local function recent(out, w, room)
-  local n = math.min(#events, room - 2)
+-- The current problems that fit in `room` rows, in red; nothing when none.
+local function show_problems(out, w, room)
+  local now, list = os.time(), {}
+  for _, p in ipairs(problems) do
+    if now - p.at < 1800 then list[#list + 1] = p end
+  end
+  local n = math.min(#list, room - 1)
   if n < 1 then return end
   out[#out + 1] = ""
-  out[#out + 1] = rule("Recent", w, C.dim)
-  for i = #events - n + 1, #events do
-    local e = events[i]
-    local icon = ICON[e.kind] or ICON.info
-    out[#out + 1] = " " .. paint(C.dim, e.time) .. "  " .. paint(icon[2], icon[1]) .. " "
-      .. fit(e.msg, w - 10)
+  for i = #list - n + 1, #list do
+    out[#out + 1] = paint(C.red, " ✗ " .. os.date("%H:%M", list[i].at) .. "  " .. fit(list[i].msg, w - 10))
   end
 end
 
@@ -827,7 +827,7 @@ local function render()
     return paint(C.dim, fit(" + " .. k .. " more, listed by "
       .. (picker or "Claude: Pick PR Reviews…"), w))
   end)
-  recent(out, w, h - #out)
+  show_problems(out, w, h - #out)
   draw(out, h)
 end
 
@@ -875,7 +875,6 @@ end
 -- Checking -------------------------------------------------------------------
 
 local shown = {}       -- record id -> "repo#N"
-local auto_said = {}   -- PR url -> the first-pass status last logged
 
 -- First-pass reviews: start what's due, and keep PRs whose first pass was
 -- posted (which takes them out of GitHub's list) until you review them.
@@ -883,7 +882,7 @@ local auto_said = {}   -- PR url -> the first-pass status last logged
 local function first_passes(prs)
   local res, aerr = rex.invoke("claude_pr_auto_review", { prs = prs })
   if res == nil then
-    event("failed", "first passes: " .. tostring(aerr))
+    problem("first passes: " .. tostring(aerr))
     return prs
   end
   local all = {}
@@ -892,11 +891,6 @@ local function first_passes(prs)
   local statuses = res.statuses or {}
   for _, p in ipairs(all) do
     p.auto = statuses[p.url]
-    local text = p.auto and p.auto.text
-    if text and text ~= auto_said[p.url] then
-      event(p.auto.posted and "updated" or "info", p.repo .. "#" .. p.number .. " " .. text)
-    end
-    auto_said[p.url] = text
   end
   return all
 end
@@ -907,7 +901,6 @@ local function poll()
   local prs, err = review_requests(scope, bots)
   if prs == nil then
     failure = err
-    event("failed", "gh failed")
     report{ state = "error", app = "pr-reviews", msg = "gh search failed; see the terminal" }
     render()
     return
@@ -928,28 +921,21 @@ local function poll()
     if not shown[id] then
       report{ state = "blocked", kind = "question", id = id, app = "pr-reviews",
               title = name, msg = p.title .. " (" .. p.author .. ")" }
-      event("new", name .. "  " .. p.title)
       if prepare then
         local res, perr = rex.invoke("claude_review", { pr = p.url, prepare = true })
-        if res and res.worktree then event("info", name .. " worktree ready")
-        elseif not (res and res.existing) then event("failed", name .. " worktree: " .. tostring(perr)) end
+        if not (res and (res.worktree or res.existing)) then problem(name .. " worktree: " .. tostring(perr)) end
       end
     end
   end
   for id, name in pairs(shown) do
     if not now[id] then
       report{ state = "clear", id = id }
-      event("done", name .. " no longer waiting on you")
     end
   end
   shown = now
   if cleanup then
     local res, cerr = rex.invoke("claude_review_cleanup", { closed = true })
-    if res then
-      for _, path in ipairs(res.removed or {}) do event("removed", "worktree " .. path:gsub("^.*/", "") .. " removed") end
-    elseif cerr then
-      event("failed", "cleanup failed: " .. cerr)
-    end
+    if res == nil and cerr then problem("cleanup failed: " .. cerr) end
   end
   items, checked = prs, os.time()
   report{ state = "idle", app = "pr-reviews",

@@ -12,7 +12,8 @@ which ones to review. Needs the [reviews](../reviews/) workflow for the picker a
   review worktrees of PRs you've approved or that merged or closed, once their review session is
   closed and nothing's been changed in them.
   Its terminal shows a board, redrawn after each check: the PRs with their links (marked when a
-  review session is open), when it checks next, and the last few changes.
+  review session is open), when it checks next, and in red any problem from the last 30 minutes
+  that the cards don't show, such as a worktree that couldn't be made.
 - **Claude: Pick PR Reviews…** lists those PRs. Tick the ones you want, then choose:
   - **Start now:** each gets its review session with Claude reviewing.
   - **Stage them:** each gets its review session in the PR's worktree with the review command typed
