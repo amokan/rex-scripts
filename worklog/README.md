@@ -26,7 +26,7 @@ weekly update, a 1:1 or a review, without writing it as you go.
   it runs a headless Claude with your `prompt` and only the `tools` you allow, and asks for
   everything you did today as a list of entries: a kind (the section), one line of text with the
   item's reference as a markdown link to it, the link, and a key naming the item. When the text
-  holds no link to it, the link is added at the end. Each entry goes into its section of `<dir>/YYYY-MM-DD.md`, under a
+  holds no link to it, the link is added at the end. Each entry goes into its section of `<dir>/YYYY/YYYY-MM/YYYY-MM-DD.md`, under a
   `## <kind>` heading placed in the order of `kinds`. The key is kept in an HTML comment at the
   end of the line, so a sweep only adds items whose key isn't in the file yet: lines you edit or
   add yourself stay as they are.

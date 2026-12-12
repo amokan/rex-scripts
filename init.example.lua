@@ -329,7 +329,7 @@ require("plan_pane").setup{
 require("worklog").setup{
   watch_key = "ctrl+space>shift+l",    -- Claude: Show Work Log
   -- key = "ctrl+space>g",             -- Claude: Sweep Work Log Now
-  dir = "~/Documents/worklog",         -- one file per day, YYYY-MM-DD.md
+  dir = "~/Documents/worklog",         -- one file per day, YYYY/YYYY-MM/YYYY-MM-DD.md
   prompt = "/worklog sweep {date}",    -- {date}, {start} and {end} (UTC) are filled in
   -- Section order in each day's file; the sweep picks from these.
   kinds = { "Pull requests", "Reviews", "Support", "Chat", "Issues", "Other" },

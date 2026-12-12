@@ -5,7 +5,7 @@
 --   require("worklog").setup{
 --     key = "ctrl+space>l",             -- Claude: Sweep Work Log Now
 --     watch_key = "ctrl+space>shift+l", -- Claude: Show Work Log
---     dir = "~/Documents/worklog",      -- one file per day, YYYY-MM-DD.md
+--     dir = "~/Documents/worklog",      -- one file per day, YYYY/YYYY-MM/YYYY-MM-DD.md
 --     prompt = "/worklog sweep {date}", -- what to collect; {date}, {start}, {end}
 --     tools = { "Bash(gh search:*)", "mcp__slack__search" },  -- allowed, read-only
 --     kinds = { "Pull requests", "Reviews", "Support", "Chat", "Issues", "Notes" },
@@ -230,7 +230,25 @@ end
 
 -- The day's file ---------------------------------------------------------------
 
-local function day_path(date) return dir .. "/" .. date .. ".md" end
+-- <dir>/YYYY/YYYY-MM/YYYY-MM-DD.md. A day file still at <dir>/YYYY-MM-DD.md, where
+-- earlier versions wrote it, moves there the first time it's needed.
+local function day_path(date)
+  local folder = dir .. "/" .. date:sub(1, 4) .. "/" .. date:sub(1, 7)
+  local path = folder .. "/" .. date .. ".md"
+  local flat = dir .. "/" .. date .. ".md"
+  local old = io.open(flat, "r")
+  if old then
+    old:close()
+    local new = io.open(path, "r")
+    if new then
+      new:close()
+    else
+      rex.exec{ "mkdir", "-p", folder }
+      os.rename(flat, path)
+    end
+  end
+  return path
+end
 
 local function read_lines(path)
   local f = io.open(path, "r")
@@ -304,8 +322,8 @@ local function add_entries(date, entries)
     end
   end
   if added > 0 then
-    rex.exec{ "mkdir", "-p", dir }
     local path = day_path(date)
+    rex.exec{ "mkdir", "-p", (path:match("^(.*)/")) }
     local f = io.open(path .. ".tmp", "w")
     if f then
       f:write(table.concat(lines, "\n") .. "\n")
