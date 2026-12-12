@@ -363,7 +363,7 @@ local C = { reset = "\27[0m", bold = "\27[1m", dim = "\27[2m", reverse = "\27[7m
 local function paint(style, s) return style .. s .. C.reset end
 local CHAR = "[%z\1-\127\194-\244][\128-\191]*"
 local function len(s) local n = 0; for _ in s:gmatch(CHAR) do n = n + 1 end; return n end
-local function vlen(s) return len((s:gsub("\27%[[%d;]*m", ""))) end
+local function vlen(s) return len((s:gsub("\27%[[%d;]*m", ""):gsub("\27%]8;;[^\7]*\7", ""))) end
 local function fit(s, n)
   if len(s) <= n then return s end
   if n < 2 then return "" end
@@ -377,6 +377,14 @@ local function fit(s, n)
 end
 local function spread(left, right, w)
   return left .. string.rep(" ", math.max(w - vlen(left) - vlen(right), 1)) .. right
+end
+-- A path as a file:// URL, and with the home folder shown as ~.
+local function file_url(path)
+  return "file://" .. path:gsub("[^%w/._~-]", function(c) return string.format("%%%02X", c:byte()) end)
+end
+local function tilde(path)
+  if path:sub(1, #HOME + 1) == HOME .. "/" then return "~" .. path:sub(#HOME + 1) end
+  return path
 end
 -- An OSC 8 hyperlink: the terminal opens `url` on a click.
 local function link(url, text) return "\27]8;;" .. url .. "\7" .. text .. "\27]8;;\7" end
@@ -455,6 +463,9 @@ local function render()
     -- The key that sweeps now, when one is bound; otherwise it's in the palette.
     spread(sweep_key and (keycap(sweep_key) .. paint(C.dim, "  sweep now")) or "",
       last.cost and paint(C.dim, string.format("last sweep $%.2f, %d new", last.cost, last.added or 0)) or "", w - 4),
+    -- Today's file and the folder, as links that open them.
+    paint(C.blue, "↗ ") .. link(file_url(day_path(today)), paint(C.blue, fit(tilde(day_path(today)), w - 16)))
+      .. paint(C.dim, " · ") .. link(file_url(dir), paint(C.blue, "folder")),
   })
   if last.error then out[#out + 1] = paint(C.red, "  " .. fit(last.error, w - 2)) end
   if last.sources and #last.sources > 0 then
