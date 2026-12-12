@@ -24,6 +24,9 @@
 -- After a day's first sweep, each one covers only the time since the last
 -- began (with 10 minutes of overlap), which keeps sweeps small.
 --
+-- With backfill=N, a workday among the last N that was never swept (the
+-- watcher wasn't running) gets a whole-day sweep, oldest first.
+--
 -- "Claude: Sweep Work Log Now" (claude_worklog_sweep) asks the watcher to
 -- sweep today now, or the whole of date=YYYY-MM-DD. "Claude: Show Work Log"
 -- (claude_worklog_watch) switches to the watcher, starting it if needed.
@@ -156,6 +159,7 @@ local weekends = rex.args.weekends == true or rex.args.weekends == "true"
 local first_hour, last_hour = tostring(rex.args.hours or "8-18"):match("^(%d+)%-(%d+)$")
 first_hour, last_hour = tonumber(first_hour) or 8, tonumber(last_hour) or 18
 local sweep_key = rex.args.sweep_key
+local backfill = tonumber(rex.args.backfill) or 0
 
 local tools = {}
 for t in tostring(rex.args.tools or ""):gmatch("[^,]+") do tools[#tools + 1] = t end
@@ -191,6 +195,17 @@ local function previous_workday()
     if workday(t) then return os.date("%Y-%m-%d", t) end
     t = t - 86400
   end
+end
+
+-- The last n workdays before today, oldest first.
+local function recent_workdays(n)
+  local list, t = {}, day_start(os.date("%Y-%m-%d")) - 12 * 3600
+  for _ = 1, n * 2 + 7 do
+    if #list >= n then break end
+    if workday(t) then table.insert(list, 1, os.date("%Y-%m-%d", t)) end
+    t = t - 86400
+  end
+  return list
 end
 
 -- State: when each date was last swept, and the last sweep's result ------------
@@ -355,6 +370,12 @@ local function sweep(date, from)
   return out.structured_output, out.total_cost_usd
 end
 
+-- A time as people say it, in local time: "5:19pm", or "5:19pm MST" with zone.
+local function clock(t, zone)
+  local h = tonumber(os.date("%H", t))
+  local s = ((h % 12 == 0) and 12 or h % 12) .. os.date(":%M", t) .. (h < 12 and "am" or "pm")
+  return zone and (s .. " " .. os.date("%Z", t)) or s
+end
 -- Terminal UI ----------------------------------------------------------------
 
 local C = { reset = "\27[0m", bold = "\27[1m", dim = "\27[2m", reverse = "\27[7m",
@@ -433,7 +454,7 @@ end
 local busy = nil
 local events = {}
 local function event(msg)
-  events[#events + 1] = os.date("%H:%M") .. "  " .. msg
+  events[#events + 1] = clock(os.time()) .. "  " .. msg
   while #events > 6 do table.remove(events, 1) end
 end
 
@@ -443,8 +464,8 @@ local function next_sweep()
   local t = math.max(last + every, os.time())
   local hour = tonumber(os.date("%H", t))
   if not workday(t) or hour >= last_hour then return "tomorrow" end
-  if hour < first_hour then return string.format("%02d:00", first_hour) end
-  return os.date("%H:%M", t)
+  if hour < first_hour then return clock(day_start(os.date("%Y-%m-%d")) + first_hour * 3600, true) end
+  return clock(t, true)
 end
 
 local function render()
@@ -458,7 +479,7 @@ local function render()
   local status = busy and paint(C.cyan, "⟳ " .. busy)
     or (last.error and paint(C.red, "✗ last sweep failed"))
     or paint(C.dim, "next sweep " .. next_sweep())
-  box(out, w, "WORK LOG", state.swept[today] and ("swept " .. os.date("%H:%M", state.swept[today])) or nil, {
+  box(out, w, "WORK LOG", state.swept[today] and ("today swept " .. clock(state.swept[today], true)) or nil, {
     spread(paint(C.bold, count .. (count == 1 and " entry" or " entries")) .. paint(C.dim, " today"), status, w - 4),
     -- The key that sweeps now, when one is bound; otherwise it's in the palette.
     spread(sweep_key and (keycap(sweep_key) .. paint(C.dim, "  sweep now")) or "",
@@ -529,7 +550,7 @@ local function run_sweep(date, full)
     render()
     return
   end
-  busy = "sweeping " .. date .. (from > day_start(date) and (" since " .. os.date("%H:%M", from)) or "") .. "…"
+  busy = "sweeping " .. date .. (from > day_start(date) and (" since " .. clock(from)) or "") .. "…"
   report("working", "Sweeping " .. date)
   render()
   local result, cost = sweep(date, from)
@@ -545,7 +566,7 @@ local function run_sweep(date, full)
     state.last = { at = os.time(), date = date, cost = tonumber(cost), added = added,
                    sources = result.sources }
     event((added > 0 and "✦ " or "· ") .. date
-      .. (from > day_start(date) and (" since " .. os.date("%H:%M", from)) or " (whole day)")
+      .. (from > day_start(date) and (" since " .. clock(from)) or " (whole day)")
       .. ": " .. added .. " new of " .. #entries)
     report("idle", "Work log: swept " .. date .. ", " .. added .. " new")
   end
@@ -581,6 +602,12 @@ local function tick()
   elseif workday(now) and hour >= first_hour and hour < last_hour
       and now - (state.swept[today] or 0) >= every then
     run_sweep(today)
+  else
+    -- A recent workday that was never swept (the watcher wasn't running):
+    -- sweep the whole of it, oldest first, one per tick.
+    for _, d in ipairs(recent_workdays(backfill)) do
+      if not state.swept[d] then run_sweep(d, true); break end
+    end
   end
 end
 

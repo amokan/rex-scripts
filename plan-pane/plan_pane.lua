@@ -199,9 +199,13 @@ end
 local UTC_OFFSET = os.time() - os.time(os.date("!*t"))
 local function clock(iso)
   local y, mo, d, h, mi, s = (iso or ""):match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-  if not y then return "     " end
-  return os.date("%H:%M", os.time{ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
-    hour = tonumber(h), min = tonumber(mi), sec = tonumber(s) } + UTC_OFFSET)
+  if not y then return string.rep(" ", 7) end
+  local t = os.time{ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
+    hour = tonumber(h), min = tonumber(mi), sec = tonumber(s) } + UTC_OFFSET
+  -- As people say it, in local time, right-aligned: " 5:19pm", "11:02am".
+  local hh = tonumber(os.date("%H", t))
+  local text = ((hh % 12 == 0) and 12 or hh % 12) .. os.date(":%M", t) .. (hh < 12 and "am" or "pm")
+  return string.rep(" ", 7 - #text) .. text
 end
 
 -- Reading files ---------------------------------------------------------------

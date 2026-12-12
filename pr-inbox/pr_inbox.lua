@@ -765,6 +765,12 @@ local function rule(label, w, style)
   return paint(style, "── " .. label .. " ") .. paint(C.dim, string.rep("─", math.max(w - len(label) - 4, 0)))
 end
 
+-- A time as people say it, in local time: "5:19pm", or "5:19pm MST" with zone.
+local function clock(t, zone)
+  local h = tonumber(os.date("%H", t))
+  local s = ((h % 12 == 0) and 12 or h % 12) .. os.date(":%M", t) .. (h < 12 and "am" or "pm")
+  return zone and (s .. " " .. os.date("%Z", t)) or s
+end
 -- Problems from the last 30 minutes that the cards don't show (a worktree
 -- that couldn't be made, a failed cleanup), oldest first.
 local problems = {}
@@ -782,7 +788,7 @@ local function show_problems(out, w, room)
   if n < 1 then return end
   out[#out + 1] = ""
   for i = #list - n + 1, #list do
-    out[#out + 1] = paint(C.red, " ✗ " .. os.date("%H:%M", list[i].at) .. "  " .. fit(list[i].msg, w - 10))
+    out[#out + 1] = paint(C.red, " ✗ " .. clock(list[i].at) .. "  " .. fit(list[i].msg, w - 10))
   end
 end
 
@@ -803,7 +809,7 @@ local function render()
     keycap(picker or "Claude: Pick PR Reviews…") .. paint(C.dim, "  pick reviews to start or stage"),
   }
   if failure then body[#body + 1] = paint(C.red, "✗ gh failed: " .. fit(failure, w - 20)) end
-  box(out, w, "PR REVIEW INBOX", checked and ("checked " .. os.date("%H:%M", checked)) or nil, body)
+  box(out, w, "PR REVIEW INBOX", checked and ("checked " .. clock(checked, true)) or nil, body)
 
   local cards = {}
   for _, p in ipairs(items) do

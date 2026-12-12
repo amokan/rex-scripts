@@ -342,6 +342,7 @@ require("worklog").setup{
     every = 3600,                      -- seconds between sweeps of today
     hours = "8-18",                    -- local hours to sweep in
     -- weekends = true,                -- sweep on weekends too
+    -- backfill = 5,                   -- sweep any of the last 5 workdays never swept
     -- model = "sonnet",               -- the model for sweeps
     -- path = "~/.local/share/mise/shims",   -- example: more folders to find claude and your CLIs in
   },

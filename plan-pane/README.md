@@ -19,9 +19,9 @@ Plan side pane                                   3/7 ▰▰▰▱▱▱▱
 you   add the plan pane to the README
 › Loading the pane in your config:
 
-14:19 Bash  Load the plan pane, reload, open it beside this session
-14:19 Write plan-pane/plan_pane.lua
-14:18 Read  pr-inbox/pr_inbox.lua
+ 2:19pm Bash  Load the plan pane, reload, open it beside this session
+ 2:19pm Write plan-pane/plan_pane.lua
+ 2:18pm Read  pr-inbox/pr_inbox.lua
 ```
 
 ## The plan

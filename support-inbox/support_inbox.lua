@@ -458,6 +458,12 @@ local function rule(label, w, style)
   return paint(style, "── " .. label .. " ") .. paint(C.dim, string.rep("─", math.max(w - len(label) - 4, 0)))
 end
 
+-- A time as people say it, in local time: "5:19pm", or "5:19pm MST" with zone.
+local function clock(t, zone)
+  local h = tonumber(os.date("%H", t))
+  local s = ((h % 12 == 0) and 12 or h % 12) .. os.date(":%M", t) .. (h < 12 and "am" or "pm")
+  return zone and (s .. " " .. os.date("%Z", t)) or s
+end
 -- Problems from the last 30 minutes that the cards don't show (a worktree
 -- that couldn't be made, a failed cleanup), oldest first.
 local problems = {}
@@ -475,7 +481,7 @@ local function show_problems(out, w, room)
   if n < 1 then return end
   out[#out + 1] = ""
   for i = #list - n + 1, #list do
-    out[#out + 1] = paint(C.red, " ✗ " .. os.date("%H:%M", list[i].at) .. "  " .. fit(list[i].msg, w - 10))
+    out[#out + 1] = paint(C.red, " ✗ " .. clock(list[i].at) .. "  " .. fit(list[i].msg, w - 10))
   end
 end
 
@@ -728,10 +734,10 @@ local function on_call_line(w)
   local line
   if on then
     line = paint(C.bold .. C.magenta, "◉ on call") .. paint(C.dim, " · ends in ")
-      .. paint(C.magenta, span(t - os.time())) .. paint(C.dim, os.date(" (%H:%M)", t))
+      .. paint(C.magenta, span(t - os.time())) .. paint(C.dim, " (" .. clock(t, true) .. ")")
   else
     line = paint(C.dim, "○ not on call · ")
-      .. (t and (paint(C.dim, "next shift in ") .. span(t - os.time()) .. paint(C.dim, " (" .. os.date("%a", t):gsub("^%l", string.upper) .. os.date(" %H:%M)", t)))
+      .. (t and (paint(C.dim, "next shift in ") .. span(t - os.time()) .. paint(C.dim, " (" .. os.date("%a", t):gsub("^%l", string.upper) .. " " .. clock(t, true) .. ")"))
         or paint(C.dim, "no shift known"))
   end
   -- Where it's from, when the pane is wide enough.
@@ -800,6 +806,14 @@ local function render()
   local timing = view.busy and paint(C.cyan, "⟳ " .. view.busy)
     or (view.checked and (paint(C.dim, "next check in " .. countdown(view.checked + interval()) .. "  ")
       .. paint(C.cyan, bar((os.time() - view.checked) / interval(), 8))) or "")
+  -- In a narrow pane, shorten the timing until the line fits: no bar, then
+  -- just the countdown.
+  if not view.busy and view.checked and vlen(count) + vlen(timing) + 1 > w - 4 then
+    timing = paint(C.dim, "next check in " .. countdown(view.checked + interval()))
+    if vlen(count) + vlen(timing) + 1 > w - 4 then
+      timing = paint(C.dim, "next " .. countdown(view.checked + interval()))
+    end
+  end
   -- Counts and timing; then whether you're on call, with the last check's
   -- cost; then the picker's key.
   local cost = view.cost and paint(C.dim, string.format("last check $%.3f", view.cost)) or ""
@@ -813,7 +827,7 @@ local function render()
     body[#body + 1] = spread(pick, cost, w - 4)
   end
   if view.failure then body[#body + 1] = paint(C.red, "✗ check failed: " .. fit(view.failure, w - 22)) end
-  box(out, w, "SUPPORT INBOX", view.checked and ("checked " .. os.date("%H:%M", view.checked)) or nil, body)
+  box(out, w, "SUPPORT INBOX", view.checked and ("checked " .. clock(view.checked, true)) or nil, body)
 
   local blocks = {}
   local function ticket(t, mark, style)
@@ -1009,7 +1023,7 @@ local function poll()
     end
   end
   state = { inbox = inbox, me = result.me, tickets = list,
-            checked_at = os.date("!%Y-%m-%dT%H:%M:%SZ"), checked_at_local = os.date("%H:%M") }
+            checked_at = os.date("!%Y-%m-%dT%H:%M:%SZ"), checked_at_local = clock(os.time(), true) }
   save()
   view.checked, view.cost = os.time(), tonumber(cost)
   report_items(true)

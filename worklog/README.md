@@ -31,6 +31,8 @@ weekly update, a 1:1 or a review, without writing it as you go.
   end of the line, so a sweep only adds items whose key isn't in the file yet: lines you edit or
   add yourself stay as they are.
 - **The previous workday** gets one more sweep after its `hours` end, to catch what happened late.
+  With `backfill`, recent workdays that were never swept, because the watcher wasn't running, get
+  a whole-day sweep each.
 - **After a day's first sweep**, each one covers only the time since the last one began, with
   10 minutes of overlap, which keeps sweeps small and cheap.
 - **Its terminal** shows today's entries, each reference a link you can click; when it swept
@@ -77,6 +79,7 @@ require("worklog").setup{
 | `every` | `3600` | seconds between sweeps of today |
 | `hours` | `8-18` | local hours to sweep in, `start-end` |
 | `weekends` | `false` | sweep on weekends too |
+| `backfill` | `0` | how many recent workdays to check for days never swept (the watcher wasn't running); each gets a whole-day sweep, oldest first |
 | `model` | `sonnet` | the model for sweeps |
 | `path` | none | folders searched for `claude` and your CLIs before the usual ones: a list, or one string separated by `:` |
 
