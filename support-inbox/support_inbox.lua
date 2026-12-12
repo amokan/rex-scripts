@@ -4,6 +4,7 @@
 --   require("support_inbox").setup{
 --     key = "ctrl+space>s",                 -- Claude: Pick Support Tickets…
 --     watch_key = "ctrl+space>shift+s",     -- Claude: Show Support Inbox
+--     check_key = "ctrl+space>c",           -- Claude: Check Support Inbox Now
 --     inbox = "inb_xxxx",                   -- the Front inbox to watch
 --     workspace = "support",                -- launch.lua workspace for tickets
 --     prompts = {                           -- {ticket} and {conversation} are filled in
@@ -18,7 +19,10 @@
 -- a Claude session for each (through launch.lua's claude_launch, so a ticket
 -- that already has a session goes back to it).
 -- "Claude: Show Support Inbox" (claude_support_inbox_watch) switches to the
--- watcher.
+-- watcher. "Claude: Check Support Inbox Now" (claude_support_inbox_check) has
+-- it check Front at once, for example after you resolve a ticket. It also
+-- checks at once by itself when a ticket you were working on stops being under
+-- way (its session closed, or its export ended).
 --
 -- Rex can't call MCP servers, so the watcher asks a headless Claude, with only
 -- Front's read tools allowed, to list the inbox's tickets through the Front MCP
@@ -80,6 +84,7 @@
 local HOME = os.getenv("HOME") or ""
 local STATE_DIR = (os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")) .. "/rex-workflows"
 local STATE_FILE = STATE_DIR .. "/support-inbox.json"
+local CHECK_NOW = STATE_DIR .. "/support-inbox-check-now"
 
 local function read_state()
   local f = io.open(STATE_FILE, "r")
@@ -100,9 +105,9 @@ if rex.args == nil then
   local M = {}
   local SCRIPT = debug.getinfo(1, "S").source:gsub("^@", "")
   local TAB = "support-inbox"
-  local opts = { key = nil, watch_key = nil, inbox = nil, workspace = nil,
+  local opts = { key = nil, watch_key = nil, check_key = nil, inbox = nil, workspace = nil,
                  prompts = {}, args = {}, label = "support inbox" }
-  local KNOWN = { key = true, watch_key = true, inbox = true, workspace = true,
+  local KNOWN = { key = true, watch_key = true, check_key = true, inbox = true, workspace = true,
                   prompts = true, args = true, label = true }
 
   local function shell_quote(s)
@@ -145,7 +150,8 @@ if rex.args == nil then
     local names = {}
     for k in pairs(args) do names[#names + 1] = k end
     table.sort(names)
-    local line = "rex do " .. shell_quote(SCRIPT)
+    -- --all: it hears other sessions' events, to notice a ticket's session closing.
+    local line = "rex do --all " .. shell_quote(SCRIPT)
     for _, k in ipairs(names) do line = line .. " " .. shell_quote(k .. "=" .. tostring(args[k])) end
     return { flavor = "com.superlogical.terminal.shell", label = TAB,
              options = { cwd = HOME, initial_input = line .. "\r" } }
@@ -170,6 +176,22 @@ if rex.args == nil then
   local function fill(template, t)
     return (template:gsub("{([%w_]+)}", function(k) return t[k] or "{" .. k .. "}" end))
   end
+
+  rex.action{
+    name = "claude_support_inbox_check",
+    title = "Claude: Check Support Inbox Now",
+    description = "Have the support inbox watcher check Front at once, starting it if needed.",
+    category = "Claude",
+    run = function()
+      local session_id = ensure_watcher()
+      rex.exec{ "mkdir", "-p", STATE_DIR }
+      local f = io.open(CHECK_NOW, "w")
+      if f == nil then error("can't write " .. CHECK_NOW, 0) end
+      f:write(os.date("!%Y-%m-%dT%H:%M:%SZ") .. "\n")
+      f:close()
+      return { session_id = session_id, queued = true }
+    end,
+  }
 
   rex.action{
     name = "claude_support_inbox_watch",
@@ -292,6 +314,7 @@ if rex.args == nil then
     end
     if opts.key then rex.bind(opts.key, "claude_support_inbox") end
     if opts.watch_key then rex.bind(opts.watch_key, "claude_support_inbox_watch") end
+    if opts.check_key then rex.bind(opts.check_key, "claude_support_inbox_check") end
     return M
   end
 
@@ -1033,15 +1056,34 @@ end
 -- Every 30 seconds: which tickets have a session open or an export running,
 -- so a ticket you start on leaves "Needs you" without waiting for a check.
 local function under_way_refresh()
+  local was = {}
+  for _, t in ipairs((state and state.tickets) or {}) do was[t.ticket] = under_way(t) end
   if export_command then view.exports = running_exports() end
   for _, t in ipairs((state and state.tickets) or {}) do
     t.session = rex.args.workspace and session_open(rex.args.workspace .. " " .. t.ticket) or nil
+    -- Work on it just stopped (its session closed, its export ended): you
+    -- may have resolved it, so check now rather than at the next interval.
+    if was[t.ticket] and not under_way(t) then view.check_soon = true end
   end
   report_items(false)
   render()
 end
 under_way_refresh()
 rex.every(30, under_way_refresh)
+-- A session, tab or pane closing anywhere (the watcher runs with --all): if
+-- it was a ticket's session, check Front now instead of waiting for the next
+-- check or the 30-second refresh.
+local function closed()
+  if view.busy then return end
+  under_way_refresh()
+  if view.check_soon then
+    view.check_soon = nil
+    poll()
+  end
+end
+rex.on("session_destroyed", closed)
+rex.on("window_closed", closed)
+rex.on("block_closed", closed)
 refresh_shifts()
 poll()
 -- Check when the interval for now has passed since the last check, so going
@@ -1049,7 +1091,12 @@ poll()
 rex.every(15, function()
   if view.busy then return end
   refresh_shifts()
-  if os.time() - (view.last_try or 0) >= interval() then poll() end
+  local asked = io.open(CHECK_NOW, "r")
+  if asked then asked:close(); os.remove(CHECK_NOW) end
+  if asked or view.check_soon or os.time() - (view.last_try or 0) >= interval() then
+    view.check_soon = nil
+    poll()
+  end
 end)
 rex.every(15, render)   -- keeps the countdown and ages current
 -- rex do prints a "listening" line once the script is set up; draw over it.

@@ -260,6 +260,7 @@ require("pr_inbox").setup{
 require("support_inbox").setup{
   key = "ctrl+space>s",                -- Claude: Pick Support Tickets…
   watch_key = "ctrl+space>shift+s",    -- Claude: Show Support Inbox
+  -- check_key = "ctrl+space>c",       -- example: Claude: Check Support Inbox Now
 
   inbox = "inb_xxxx",                  -- CHANGE: your inbox's ID; ask Claude to call Front's list_inboxes
   workspace = "support",               -- CHANGE: the launch workspace tickets open in

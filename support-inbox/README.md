@@ -11,7 +11,10 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
   with its ticket ID. A ticket **needs you** when its status category is open, it's assigned to
   you, or to nobody while you're on call (always, without on-call settings; see below), and nothing is under way on it: no session open for it and no export running.
   Rex shows those as waiting on you. Sessions and exports are checked every 30 seconds, so a
-  ticket you start on moves to "Working on" without waiting for the next check. Each check also
+  ticket you start on moves to "Working on" without waiting for the next check. When a ticket's
+  session closes or its export ends, the watcher checks Front at once, so a ticket you finished
+  leaves the board within seconds. It hears session and pane closes through Rex events, which is
+  why it runs as `rex do --all`. Each check also
   reads the newest messages of the tickets you're working on: when the customer wrote after the
   team's last reply, the ticket needs you again, with "↩ customer replied" on its card. The rest are
   listed for reference.
@@ -25,6 +28,7 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
   Each ticket gets its own session in your chosen workspace; a ticket that already has one goes
   back to it.
 - **Claude: Show Support Inbox** switches to the watcher's session.
+- **Claude: Check Support Inbox Now** has the watcher check Front at once, starting it if needed.
 
 ## How it reads Front
 
@@ -54,7 +58,7 @@ prints what the picker would list.
 
 | Setting | |
 |---|---|
-| `key`, `watch_key` | key bindings for the picker and the watcher |
+| `key`, `watch_key`, `check_key` | key bindings for the picker, the watcher and checking now |
 | `inbox` | the Front inbox ID (`inb_…`) |
 | `workspace` | the `launch` workspace ticket sessions open in (required) |
 | `prompts` | `{ title, prompt }` choices; `{ticket}` and `{conversation}` are filled in |
