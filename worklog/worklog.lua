@@ -452,7 +452,8 @@ local function render()
     or paint(C.dim, "next sweep " .. next_sweep())
   box(out, w, "WORK LOG", state.swept[today] and ("swept " .. os.date("%H:%M", state.swept[today])) or nil, {
     spread(paint(C.bold, count .. (count == 1 and " entry" or " entries")) .. paint(C.dim, " today"), status, w - 4),
-    spread(keycap(sweep_key or "Claude: Sweep Work Log Now") .. paint(C.dim, "  sweep now"),
+    -- The key that sweeps now, when one is bound; otherwise it's in the palette.
+    spread(sweep_key and (keycap(sweep_key) .. paint(C.dim, "  sweep now")) or "",
       last.cost and paint(C.dim, string.format("last sweep $%.2f, %d new", last.cost, last.added or 0)) or "", w - 4),
   })
   if last.error then out[#out + 1] = paint(C.red, "  " .. fit(last.error, w - 2)) end
