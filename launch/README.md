@@ -46,7 +46,7 @@ Dry runs print the workspace, session name and prompt without opening anything.
 | `windows` | `{ id, seconds, words }` time windows a `window` input offers, e.g. `{ "1h", 3600, "the last hour" }`; default 15 minutes, 1 hour, 6 hours, 24 hours and 7 days |
 | `clipboard` | the command that prints the clipboard; default `{ "pbpaste" }` (macOS), e.g. `{ "wl-paste" }` on Linux |
 | `path` | extra folders for finding commands. Rex runs actions with only the system folders on PATH; Homebrew, `/usr/local/bin`, `~/.local/bin` and `~/bin` are always added |
-| `rex` | path to the `rex` command, if it isn't in the Rex app or one of those folders |
+| `rex` | path to the `rex` command, if it isn't in the Rex app, Homebrew, `/usr/local/bin`, `/usr/bin` or `~/.local/bin` |
 
 Patterns are [Lua patterns](https://www.lua.org/manual/5.1/manual.html#5.4.1), not regular
 expressions: escape `.` and `-` as `%.` and `%-`. In prompts and labels, `{0}` is the whole match,

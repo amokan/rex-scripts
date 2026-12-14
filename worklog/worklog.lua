@@ -3,7 +3,7 @@
 -- schedule and on demand. Load it from init.lua:
 --
 --   require("worklog").setup{
---     key = "ctrl+space>l",             -- Claude: Sweep Work Log Now
+--     key = "ctrl+space>g",             -- Claude: Sweep Work Log Now
 --     watch_key = "ctrl+space>shift+l", -- Claude: Show Work Log
 --     dir = "~/Documents/worklog",      -- one file per day, YYYY/YYYY-MM/YYYY-MM-DD.md
 --     prompt = "/worklog sweep {date}", -- what to collect; {date}, {start}, {end}
@@ -120,7 +120,9 @@ if rex.args == nil then
     },
     run = function(ctx, args)
       local date = args.date or os.date("%Y-%m-%d")
-      if not date:match("^%d%d%d%d%-%d%d%-%d%d$") then error("date is YYYY-MM-DD", 0) end
+      local y, m, d = date:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+      local noon = y and os.time{ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 }
+      if not (noon and os.date("%Y-%m-%d", noon) == date) then error("date is a real day, YYYY-MM-DD", 0) end
       local session_id = ensure_watcher()
       rex.exec{ "mkdir", "-p", STATE_DIR }
       local f = io.open(TRIGGER, "a")
@@ -183,6 +185,12 @@ local function day_start(date)   -- "YYYY-MM-DD" -> local midnight, seconds
   local y, m, d = date:match("^(%d+)-(%d+)-(%d+)$")
   return os.time{ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0 }
 end
+-- The next local midnight: by the calendar, so a 23- or 25-hour day (daylight
+-- saving time changes) still ends at midnight.
+local function day_end(date)
+  local y, m, d = date:match("^(%d+)-(%d+)-(%d+)$")
+  return os.time{ year = tonumber(y), month = tonumber(m), day = tonumber(d) + 1, hour = 0 }
+end
 local function utc(t) return os.date("!%Y-%m-%dT%H:%M:%SZ", t) end
 local function workday(t)
   local wd = tonumber(os.date("%w", t))
@@ -230,25 +238,21 @@ end
 
 -- The day's file ---------------------------------------------------------------
 
--- <dir>/YYYY/YYYY-MM/YYYY-MM-DD.md. A day file still at <dir>/YYYY-MM-DD.md, where
--- earlier versions wrote it, moves there the first time it's needed.
+-- <dir>/YYYY/YYYY-MM/YYYY-MM-DD.md.
 local function day_path(date)
-  local folder = dir .. "/" .. date:sub(1, 4) .. "/" .. date:sub(1, 7)
-  local path = folder .. "/" .. date .. ".md"
-  local flat = dir .. "/" .. date .. ".md"
-  local old = io.open(flat, "r")
-  if old then
-    old:close()
-    local new = io.open(path, "r")
-    if new then
-      new:close()
-    else
-      rex.exec{ "mkdir", "-p", folder }
-      os.rename(flat, path)
-    end
-  end
-  return path
+  return dir .. "/" .. date:sub(1, 4) .. "/" .. date:sub(1, 7) .. "/" .. date .. ".md"
 end
+
+-- Day files at <dir>/YYYY-MM-DD.md, where earlier versions wrote them, move to
+-- their folders once, at start. One already there is left alone.
+rex.exec{ "sh", "-c", [[
+  cd "$1" 2>/dev/null || exit 0
+  for f in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md; do
+    [ -f "$f" ] || continue
+    d="${f%%.md}"; to="${d%%-*}/${d%%-*}-$(echo "$d" | cut -d- -f2)"
+    mkdir -p "$to" && [ ! -e "$to/$f" ] && mv "$f" "$to/$f"
+  done
+  exit 0]], "sh", dir }
 
 local function read_lines(path)
   local f = io.open(path, "r")
@@ -358,7 +362,7 @@ local SCHEMA = rex.json.encode({
 
 -- Sweep `date` from `from` (a time within it) to the day's end.
 local function sweep(date, from)
-  local finish = day_start(date) + 86400
+  local finish = day_end(date)
   local prompt = template:gsub("{(%w+)}", function(k)
     if k == "date" then return date end
     if k == "start" then return utc(from) end
@@ -506,7 +510,7 @@ local function render()
     paint(C.blue, "↗ ") .. link(file_url(day_path(today)), paint(C.blue, fit(tilde(day_path(today)), w - 16)))
       .. paint(C.dim, " · ") .. link(file_url(dir), paint(C.blue, "folder")),
   })
-  if last.error then out[#out + 1] = paint(C.red, "  " .. fit(last.error, w - 2)) end
+  if last.error then out[#out + 1] = paint(C.red, "  " .. fit((last.error:gsub("%c", " ")), w - 2)) end
   if last.sources and #last.sources > 0 then
     local parts = {}
     for _, src in ipairs(last.sources) do
@@ -515,7 +519,9 @@ local function render()
     end
     out[#out + 1] = paint(C.dim, "  last sweep: ") .. table.concat(parts, paint(C.dim, " · "))
     for _, src in ipairs(last.sources) do
-      if src.error then out[#out + 1] = paint(C.red, "  " .. fit(src.name .. ": " .. src.error, w - 2)) end
+      if src.error then
+        out[#out + 1] = paint(C.red, "  " .. fit((tostring(src.name) .. ": " .. tostring(src.error)):gsub("%c", " "), w - 2))
+      end
     end
   end
   out[#out + 1] = ""
@@ -562,7 +568,7 @@ local function run_sweep(date, full)
   local began = os.time()
   local from = day_start(date)
   if not full and state.swept[date] then from = math.max(from, state.swept[date] - 600) end
-  if from >= day_start(date) + 86400 then
+  if from >= day_end(date) then
     -- Its last sweep began after it ended: nothing new to find.
     event("· " .. date .. ": already swept after it ended")
     render()
@@ -592,7 +598,7 @@ local function run_sweep(date, full)
   render()
 end
 
--- Every minute: sweep what's due. Today, every `every` seconds within hours;
+-- Every 15 seconds: sweep what's due. Today, every `every` seconds within hours;
 -- the previous workday once after its hours ended; dates asked for by the
 -- sweep-now action.
 local function tick()
@@ -615,7 +621,11 @@ local function tick()
   local today = os.date("%Y-%m-%d")
   local hour = tonumber(os.date("%H"))
   local prev = previous_workday()
-  if prev and (state.swept[prev] or 0) < day_start(prev) + last_hour * 3600 then
+  -- A previous workday whose sweep failed within the hour waits, so today's
+  -- sweeps go on meanwhile.
+  local prev_failed = state.last and state.last.error and state.last.date == prev
+    and now - (state.last.at or 0) < 3600
+  if prev and not prev_failed and (state.swept[prev] or 0) < day_start(prev) + last_hour * 3600 then
     run_sweep(prev)
   elseif workday(now) and hour >= first_hour and hour < last_hour
       and now - (state.swept[today] or 0) >= every then

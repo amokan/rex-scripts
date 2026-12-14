@@ -11,7 +11,7 @@ One picker lists the PRs waiting on your review and the support tickets together
   Support Inbox) start and show this session instead of a session of their own. Their
   `watch_key` bindings aren't needed; their pickers' keys work as before.
 - **Claude: Pick From Inbox…** (`claude_inbox`) lists tickets that need you, then PRs, then the
-  other open tickets. Tick any mix. For tickets, pick one of the support inbox's prompts. Then
+  other open and waiting tickets. Tick any mix. For tickets, pick one of the support inbox's prompts. Then
   start or stage a session for each, as the two inboxes' own pickers do.
 
 ## Setup

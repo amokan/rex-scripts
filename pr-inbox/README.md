@@ -65,7 +65,7 @@ recorded; the watcher doesn't wait for its next check.
 session's PR; anywhere else it asks which. Its first pass still runs, but the posting command
 refuses to post: the review finishes as an attended one in its session, with its findings waiting
 there for you, and the card says "✋ held: you post". A hold catches a pass only if it lands
-before the pass posts. Run it again on a held PR to release it, or pass `release=true`. Holds are
+before the pass posts. Run it again on a held PR, from its key or the palette, to release it, or pass `release=true`. Holds are
 files in `~/.local/state/rex-workflows/pr-holds/`, one per PR, and stay until you release them.
 
 The reviews record what they did in `~/.local/state/rex-workflows/pr-auto-reviews.jsonl` (see

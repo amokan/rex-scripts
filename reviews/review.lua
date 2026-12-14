@@ -40,7 +40,7 @@
 --     auto_flags = { "--allowedTools", "Bash(~/bin/post-review.sh:*)" },
 --     auto_env = { POST_DRY_RUN = "1" },
 --     -- { "owner/repo-glob", { VAR = value } } rules over auto_env; the first
---     -- matching rule's variables replace auto_env's.
+--     -- matching rule's variables replace those of auto_env with the same name.
 --     auto_env_rules = { { "acme/api", { POST_DRY_RUN = "0" } } },
 --
 --     -- Optional: a supervisor Claude that unattended reviews send their draft
@@ -200,7 +200,8 @@ local function session_with_tab(label)
   for _, s in ipairs((list and list.sessions) or {}) do
     local view = rex.session.view{ session_id = s.session_id }
     for _, w in ipairs((view and view.windows) or {}) do
-      if w.label == label then return s.session_id end
+      -- Any case: a repo's name in a link may differ in case from its remote.
+      if w.label and w.label:lower() == label:lower() then return s.session_id end
     end
   end
 end
@@ -346,10 +347,14 @@ local function review_worktree(checkout, pr)
   local head = trim(git("rev-parse", "FETCH_HEAD").stdout)
 
   if is_dir(wt) then
-    -- A review from before: move it to the new head unless it has changes.
-    local status = run{ "git", "-C", wt, "status", "--porcelain" }
+    -- A review from before: move it to the new head unless tracked files have
+    -- changes. Untracked files (probe tests, build copies) don't hold it back.
+    local status = run{ "git", "-C", wt, "status", "--porcelain", "--untracked-files=no" }
     if status and status.ok and status.stdout == "" then
-      run{ "git", "-C", wt, "checkout", "-q", "--detach", head }
+      local co = run{ "git", "-C", wt, "checkout", "-q", "--detach", head }
+      if not (co and co.ok) then
+        error("couldn't move " .. wt .. " to the PR's new head: " .. trim((co and co.stderr) or ""), 0)
+      end
     end
   else
     local add = git("worktree", "add", "-q", "--detach", wt, head)
@@ -593,7 +598,9 @@ local function review_worktrees()
         for _, rv in ipairs(pr.latestReviews or {}) do
           if me and rv.author and rv.author.login == me and rv.state == "APPROVED" then approved = true end
         end
-        local status = run{ "git", "-C", wt, "status", "--porcelain" }
+        -- Changes to tracked files only: untracked ones are the review's probe
+        -- tests and build copies, which removal (--force) clears.
+        local status = run{ "git", "-C", wt, "status", "--porcelain", "--untracked-files=no" }
         local open_session = review_session(name .. "#" .. n) ~= nil
         out[#out + 1] = {
           path = wt, checkout = checkout, repo = repo, number = tonumber(n),
@@ -741,10 +748,19 @@ function M.setup(user)
   end
   if type(opts.auto_flags) ~= "table" then error("review.setup: auto_flags is a list of arguments", 2) end
   if type(opts.auto_env) ~= "table" then error("review.setup: auto_env is a table of variables", 2) end
+  local function check_names(env)
+    for k in pairs(env) do
+      if type(k) ~= "string" or not k:match("^[%a_][%w_]*$") then
+        error("review.setup: " .. tostring(k) .. " isn't a variable name (letters, digits and _)", 3)
+      end
+    end
+  end
+  check_names(opts.auto_env)
   for _, rule in ipairs(opts.auto_env_rules) do
     if type(rule) ~= "table" or type(rule[1]) ~= "string" or type(rule[2]) ~= "table" then
       error("review.setup: auto_env_rules are { \"owner/repo-glob\", { VAR = value } } rules", 2)
     end
+    check_names(rule[2])
   end
   local sup = opts.supervisor
   if sup ~= nil and sup ~= false then

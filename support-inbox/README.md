@@ -16,7 +16,7 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
   leaves the board within seconds. It hears session and pane closes through Rex events, which is
   why it runs as `rex do --all`. Each check also
   reads the newest messages of the tickets you're working on: when the customer wrote after the
-  team's last reply, the ticket needs you again, with "↩ customer replied" on its card. The rest are
+  team's last reply and after you started on it, the ticket needs you again, with "↩ customer replied" on its card. The rest are
   listed for reference.
   Its terminal shows a board: the tickets that need you, then the ones you're working on, then
   the other open tickets, each with its Front link, plus when it checks next, what the last check cost, and
@@ -33,7 +33,8 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
 ## How it reads Front
 
 Rex can't call MCP servers, so each check runs a headless Claude (`claude -p`) with only Front's
-`get_my_identity`, `list_statuses` and `search_conversations` tools allowed, using your Front MCP
+`get_my_identity`, `list_statuses` and `search_conversations` tools allowed, plus `read_conversation` while
+you're working on a ticket (to see whether the customer replied), using your Front MCP
 connector. By default those are the claude.ai connector's tools (`mcp__claude_ai_Front_MCP__…`);
 for a Front MCP server you added yourself, set `front_mcp` to its name. The check doesn't save a transcript or run hooks, and asks for structured output, so
 the result is plain data.
@@ -61,7 +62,7 @@ prints what the picker would list.
 | `key`, `watch_key`, `check_key` | key bindings for the picker, the watcher and checking now |
 | `inbox` | the Front inbox ID (`inb_…`) |
 | `workspace` | the `launch` workspace ticket sessions open in (required) |
-| `prompts` | `{ title, prompt }` choices; `{ticket}` and `{conversation}` are filled in |
+| `prompts` | `{ title, prompt }` choices; `{ticket}`, `{conversation}`, `{subject}` and `{status}` are filled in |
 | `args` | the watcher's arguments, below |
 
 | Watcher argument | Default | |

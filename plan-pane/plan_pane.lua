@@ -196,12 +196,23 @@ local function draw(lines, h)
   io.flush()
 end
 
-local UTC_OFFSET = os.time() - os.time(os.date("!*t"))
-local function clock(iso)
+-- "2026-11-23T17:35:36.164Z" -> seconds since the epoch. Plain arithmetic on
+-- the UTC fields, so neither the local zone nor daylight saving time matters.
+local function epoch(iso)
   local y, mo, d, h, mi, s = (iso or ""):match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-  if not y then return string.rep(" ", 7) end
-  local t = os.time{ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
-    hour = tonumber(h), min = tonumber(mi), sec = tonumber(s) } + UTC_OFFSET
+  if not y then return nil end
+  y, mo, d = tonumber(y), tonumber(mo), tonumber(d)
+  if mo <= 2 then y = y - 1 end
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local doy = math.floor((153 * ((mo + 9) % 12) + 2) / 5) + d - 1
+  local days = era * 146097 + yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy - 719468
+  return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s)
+end
+
+local function clock(iso)
+  local t = epoch(iso)
+  if not t then return string.rep(" ", 7) end
   -- As people say it, in local time, right-aligned: " 5:19pm", "11:02am".
   local hh = tonumber(os.date("%H", t))
   local text = ((hh % 12 == 0) and 12 or hh % 12) .. os.date(":%M", t) .. (hh < 12 and "am" or "pm")
@@ -470,7 +481,7 @@ local function render()
       local c = tr.calls[i]
       local name = fit(c.name, nw)
       act[#act + 1] = paint(C.dim, clock(c.at)) .. " " .. paint(C.cyan, name) .. string.rep(" ", nw - len(name) + 1)
-        .. paint(C.dim, fit(c.what, math.max(w - 7 - nw, 4)))
+        .. paint(C.dim, fit(c.what, math.max(w - 9 - nw, 4)))
     end
     for i = 1, math.min(#act, h - #out) do out[#out + 1] = act[i] end
   end

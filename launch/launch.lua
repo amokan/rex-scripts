@@ -47,8 +47,8 @@
 --     windows = { { "1h", 3600, "the last hour" }, { "24h", 86400, "the last 24 hours" } },
 --   }
 --
--- Needs: the rex command (found in the Rex app or on PATH; set `rex` to its
--- path otherwise), and a command that prints the clipboard: `clipboard`,
+-- Needs: the rex command (found in the Rex app, Homebrew, /usr/local/bin,
+-- /usr/bin or ~/.local/bin; set `rex` to its path otherwise), and a command that prints the clipboard: `clipboard`,
 -- default { "pbpaste" } (macOS).
 
 local M = {}

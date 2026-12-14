@@ -720,13 +720,18 @@ local function spread(left, right, w)
   return left .. string.rep(" ", math.max(w - vlen(left) - vlen(right), 1)) .. right
 end
 
-local UTC_OFFSET = os.time() - os.time(os.date("!*t"))
--- "2026-11-23T17:35:36.164Z" -> seconds since the epoch.
+-- "2026-11-23T17:35:36.164Z" -> seconds since the epoch. Plain arithmetic on
+-- the UTC fields, so neither the local zone nor daylight saving time matters.
 local function epoch(iso)
   local y, mo, d, h, mi, s = (iso or ""):match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
   if not y then return nil end
-  return os.time{ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
-    hour = tonumber(h), min = tonumber(mi), sec = tonumber(s) } + UTC_OFFSET
+  y, mo, d = tonumber(y), tonumber(mo), tonumber(d)
+  if mo <= 2 then y = y - 1 end
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local doy = math.floor((153 * ((mo + 9) % 12) + 2) / 5) + d - 1
+  local days = era * 146097 + yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy - 719468
+  return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s)
 end
 local function ago(t)
   if not t then return "" end
@@ -760,11 +765,6 @@ local function box(out, w, title, right, body)
   out[#out + 1] = paint(C.dim, "╰" .. string.rep("─", w - 2) .. "╯")
 end
 
--- A section heading: "── Label ─────".
-local function rule(label, w, style)
-  return paint(style, "── " .. label .. " ") .. paint(C.dim, string.rep("─", math.max(w - len(label) - 4, 0)))
-end
-
 -- A time as people say it, in local time: "5:19pm", or "5:19pm MST" with zone.
 local function clock(t, zone)
   local h = tonumber(os.date("%H", t))
@@ -788,7 +788,8 @@ local function show_problems(out, w, room)
   if n < 1 then return end
   out[#out + 1] = ""
   for i = #list - n + 1, #list do
-    out[#out + 1] = paint(C.red, " ✗ " .. clock(list[i].at) .. "  " .. fit(list[i].msg, w - 10))
+    local at = clock(list[i].at)
+    out[#out + 1] = paint(C.red, " ✗ " .. at .. "  " .. fit(list[i].msg, w - 5 - len(at)))
   end
 end
 
@@ -927,7 +928,7 @@ local function poll()
     if not shown[id] then
       report{ state = "blocked", kind = "question", id = id, app = "pr-reviews",
               title = name, msg = p.title .. " (" .. p.author .. ")" }
-      if prepare then
+      if prepare and p.checkout then
         local res, perr = rex.invoke("claude_review", { pr = p.url, prepare = true })
         if not (res and (res.worktree or res.existing)) then problem(name .. " worktree: " .. tostring(perr)) end
       end
@@ -942,6 +943,9 @@ local function poll()
   if cleanup then
     local res, cerr = rex.invoke("claude_review_cleanup", { closed = true })
     if res == nil and cerr then problem("cleanup failed: " .. cerr) end
+    for _, f in ipairs((res and res.failed) or {}) do
+      problem("couldn't remove " .. f.path .. ": " .. tostring(f.error))
+    end
   end
   items, checked = prs, os.time()
   report{ state = "idle", app = "pr-reviews",

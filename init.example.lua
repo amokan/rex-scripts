@@ -245,9 +245,10 @@ require("pr_inbox").setup{
 
 -- support-inbox (support_inbox.lua) -------------------------------------------
 --
--- A watcher, in its own "support inbox" session, that lists the open and
--- waiting tickets in a Front inbox. Tickets that are open and assigned to you
--- or to nobody show as waiting on you. The picker opens a Claude session for
+-- A watcher, in its own "support inbox" session (or in the inbox session,
+-- with the inbox block below), that lists the open and waiting tickets in a
+-- Front inbox. Open tickets assigned to you, or to nobody while you're on call,
+-- show as waiting on you until you start on them. The picker opens a Claude session for
 -- the tickets you tick, with a prompt you pick.
 --
 -- Rex can't call MCP servers, so each check runs a headless Claude that may

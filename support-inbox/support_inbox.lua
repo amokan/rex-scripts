@@ -7,7 +7,7 @@
 --     check_key = "ctrl+space>c",           -- Claude: Check Support Inbox Now
 --     inbox = "inb_xxxx",                   -- the Front inbox to watch
 --     workspace = "support",                -- launch.lua workspace for tickets
---     prompts = {                           -- {ticket} and {conversation} are filled in
+--     prompts = {                           -- {ticket}, {conversation}, {subject}, {status}
 --       { title = "Look into it", prompt = "Look at Front ticket `{ticket}`." },
 --     },
 --     args = { every = 900 },               -- the watcher's arguments, below
@@ -436,13 +436,18 @@ local function spread(left, right, w)
   return left .. string.rep(" ", math.max(w - vlen(left) - vlen(right), 1)) .. right
 end
 
-local UTC_OFFSET = os.time() - os.time(os.date("!*t"))
--- "2026-11-23T17:35:36.164Z" -> seconds since the epoch.
+-- "2026-11-23T17:35:36.164Z" -> seconds since the epoch. Plain arithmetic on
+-- the UTC fields, so neither the local zone nor daylight saving time matters.
 local function epoch(iso)
   local y, mo, d, h, mi, s = (iso or ""):match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
   if not y then return nil end
-  return os.time{ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
-    hour = tonumber(h), min = tonumber(mi), sec = tonumber(s) } + UTC_OFFSET
+  y, mo, d = tonumber(y), tonumber(mo), tonumber(d)
+  if mo <= 2 then y = y - 1 end
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local doy = math.floor((153 * ((mo + 9) % 12) + 2) / 5) + d - 1
+  local days = era * 146097 + yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy - 719468
+  return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s)
 end
 local function ago(t)
   if not t then return "" end
@@ -487,8 +492,8 @@ local function clock(t, zone)
   local s = ((h % 12 == 0) and 12 or h % 12) .. os.date(":%M", t) .. (h < 12 and "am" or "pm")
   return zone and (s .. " " .. os.date("%Z", t)) or s
 end
--- Problems from the last 30 minutes that the cards don't show (a worktree
--- that couldn't be made, a failed cleanup), oldest first.
+-- Problems from the last 30 minutes, such as a failed on-call lookup, oldest
+-- first.
 local problems = {}
 local function problem(msg)
   problems[#problems + 1] = { at = os.time(), msg = msg }
@@ -504,7 +509,8 @@ local function show_problems(out, w, room)
   if n < 1 then return end
   out[#out + 1] = ""
   for i = #list - n + 1, #list do
-    out[#out + 1] = paint(C.red, " ✗ " .. clock(list[i].at) .. "  " .. fit(list[i].msg, w - 10))
+    local at = clock(list[i].at)
+    out[#out + 1] = paint(C.red, " ✗ " .. at .. "  " .. fit(list[i].msg, w - 5 - len(at)))
   end
 end
 
@@ -672,7 +678,7 @@ local function look_up_shifts()
   local list = {}
   for _, sh in ipairs(out.structured_output.shifts or {}) do
     local a, b = epoch(sh.start_at), epoch(sh.end_at)
-    if a and b then list[#list + 1] = { a, b } end
+    if a and b and b > os.time() then list[#list + 1] = { a, b } end
   end
   return list
 end
@@ -683,6 +689,7 @@ local function refresh_shifts()
   if not on_call_lookup then return end
   local now = os.time()
   if shifts and shifts.failed and now - shifts.failed < 3600 then return end
+  if shifts and shifts.checked and now - shifts.checked < 600 then return end
   local due = shifts == nil or shifts.failed ~= nil or shifts.checked == nil
     or now - shifts.checked >= 6 * 3600
   for _, sh in ipairs((shifts and shifts.shifts) or {}) do
@@ -693,6 +700,7 @@ local function refresh_shifts()
   if list == nil then
     shifts = shifts or {}
     shifts.failed = now
+    shifts.checked = nil
     problem("on-call lookup failed: " .. tostring(err):gsub("%s+", " "):sub(1, 120))
     return
   end
@@ -722,6 +730,10 @@ end
 local function known_shifts()
   if shifts and shifts.checked and not shifts.failed then return shifts.shifts, "incident.io" end
   if on_call_hours then return hours_shifts(), "hours" end
+  -- The lookup failed, or hasn't run yet, and there are no hours to fall back
+  -- on: the shifts it last found, if any. Otherwise you're not on call, so
+  -- unassigned tickets don't all need you meanwhile.
+  if on_call_lookup then return (shifts and shifts.shifts) or {}, "incident.io" end
   return {}, nil
 end
 
@@ -752,7 +764,9 @@ local function on_call_line(w)
   local _, source = known_shifts()
   if source == nil then return nil end
   local on, t = on_call()
-  local from = paint(C.dim, " · " .. (source == "incident.io" and "from incident.io"
+  local stale = source == "incident.io" and not (shifts and shifts.checked)
+  local from = paint(C.dim, " · " .. (stale and "incident.io lookup failed or pending"
+    or source == "incident.io" and "from incident.io"
     or (on_call_lookup and "from on_call_hours; incident.io lookup failed" or "from on_call_hours")))
   local line
   if on then
@@ -827,14 +841,14 @@ local function render()
     .. (#rest > 0 and paint(C.dim, "   ○ " .. #rest .. " more open") or "")
     .. (waiting > 0 and paint(C.dim, "   ⏸ " .. waiting .. (w >= 110 and " waiting on customer" or " waiting")) or "")
   local timing = view.busy and paint(C.cyan, "⟳ " .. view.busy)
-    or (view.checked and (paint(C.dim, "next check in " .. countdown(view.checked + interval()) .. "  ")
-      .. paint(C.cyan, bar((os.time() - view.checked) / interval(), 8))) or "")
+    or (view.last_try and (paint(C.dim, "next check in " .. countdown(view.last_try + interval()) .. "  ")
+      .. paint(C.cyan, bar((os.time() - view.last_try) / interval(), 8))) or "")
   -- In a narrow pane, shorten the timing until the line fits: no bar, then
   -- just the countdown.
-  if not view.busy and view.checked and vlen(count) + vlen(timing) + 1 > w - 4 then
-    timing = paint(C.dim, "next check in " .. countdown(view.checked + interval()))
+  if not view.busy and view.last_try and vlen(count) + vlen(timing) + 1 > w - 4 then
+    timing = paint(C.dim, "next check in " .. countdown(view.last_try + interval()))
     if vlen(count) + vlen(timing) + 1 > w - 4 then
-      timing = paint(C.dim, "next " .. countdown(view.checked + interval()))
+      timing = paint(C.dim, "next " .. countdown(view.last_try + interval()))
     end
   end
   -- Counts and timing; then whether you're on call, with the last check's
@@ -1009,6 +1023,8 @@ end
 
 local function poll()
   view.last_try = os.time()
+  view.check_soon = nil
+  os.remove(CHECK_NOW)
   view.busy = "checking Front…"
   report{ state = "working", app = "support", msg = view.busy }
   render()
@@ -1028,20 +1044,25 @@ local function poll()
 
   -- The check lists every open or waiting ticket, so it replaces the list:
   -- a ticket that was resolved, or moved to another inbox, drops out.
-  -- A customer message newer than the team's last reply is unanswered.
-  local replied = {}
-  for _, a in ipairs(result.activity or {}) do
-    local inbound, outbound = epoch(a.last_inbound_at), epoch(a.last_outbound_at)
-    if inbound and (outbound == nil or inbound > outbound) then replied[a.conversation] = a.last_inbound_at end
-  end
+  -- A customer message newer than both the team's last reply and when you
+  -- started on the ticket is one you haven't seen.
+  local activity, started = {}, {}
+  for _, a in ipairs(result.activity or {}) do activity[a.conversation] = a end
+  for _, t in ipairs((state and state.tickets) or {}) do started[t.conversation] = t.started_at end
   local list, seen = {}, {}
   for _, t in ipairs(result.tickets) do
     if (t.category == "open" or t.category == "waiting") and not seen[t.conversation] then
       seen[t.conversation] = true
       t.session = rex.args.workspace and session_open(rex.args.workspace .. " " .. t.ticket) or nil
+      t.started_at = under_way(t) and (started[t.conversation] or os.time()) or nil
       -- Only tickets under way are read; on the others it doesn't matter,
       -- since they need you anyway.
-      t.replied_at = replied[t.conversation]
+      local a = activity[t.conversation]
+      local inbound = a and epoch(a.last_inbound_at)
+      if inbound and t.started_at
+          and inbound > math.max(epoch(a.last_outbound_at) or 0, t.started_at) then
+        t.replied_at = a.last_inbound_at
+      end
       list[#list + 1] = t
     end
   end
@@ -1064,27 +1085,31 @@ local function under_way_refresh()
     -- Work on it just stopped (its session closed, its export ended): you
     -- may have resolved it, so check now rather than at the next interval.
     if was[t.ticket] and not under_way(t) then view.check_soon = true end
+    if under_way(t) then t.started_at = t.started_at or os.time() else t.started_at = nil end
   end
   report_items(false)
   render()
 end
+refresh_shifts()
 under_way_refresh()
 rex.every(30, under_way_refresh)
 -- A session, tab or pane closing anywhere (the watcher runs with --all): if
 -- it was a ticket's session, check Front now instead of waiting for the next
--- check or the 30-second refresh.
+-- check or the 30-second refresh. One close sends several events (pane, tab,
+-- session), so they're handled once, a second after the first.
+local closing = false
 local function closed()
-  if view.busy then return end
-  under_way_refresh()
-  if view.check_soon then
-    view.check_soon = nil
-    poll()
-  end
+  if closing then return end
+  closing = true
+  rex.after(1, function()
+    closing = false
+    under_way_refresh()
+    if view.check_soon then poll() end
+  end)
 end
 rex.on("session_destroyed", closed)
 rex.on("window_closed", closed)
 rex.on("block_closed", closed)
-refresh_shifts()
 poll()
 -- Check when the interval for now has passed since the last check, so going
 -- on call shortens the wait at once. A failed check waits a full interval too.
@@ -1094,7 +1119,6 @@ rex.every(15, function()
   local asked = io.open(CHECK_NOW, "r")
   if asked then asked:close(); os.remove(CHECK_NOW) end
   if asked or view.check_soon or os.time() - (view.last_try or 0) >= interval() then
-    view.check_soon = nil
     poll()
   end
 end)
