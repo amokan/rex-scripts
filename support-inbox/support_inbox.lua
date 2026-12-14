@@ -625,7 +625,28 @@ do
 end
 if state and state.inbox ~= inbox then state = nil end
 
+-- Only the newest watcher writes the state file. It claims it at start; a
+-- watcher that's been replaced (its pane closing, a new one started) can run a
+-- little longer, and must not then write its older list over the new one,
+-- which the picker reads.
+local OWNER_FILE = STATE_DIR .. "/support-inbox.owner"
+local owner = (rex.block_id or "") .. " " .. os.time() .. " " .. tostring({}):match("%x+$")
+rex.exec{ "mkdir", "-p", STATE_DIR }
+do
+  local f = assert(io.open(OWNER_FILE, "w"))
+  f:write(owner .. "\n")
+  f:close()
+end
+local function replaced()
+  local f = io.open(OWNER_FILE, "r")
+  if f == nil then return false end
+  local claim = f:read("*l")
+  f:close()
+  return claim ~= nil and claim ~= owner
+end
+
 local function save()
+  if replaced() then return end
   rex.exec{ "mkdir", "-p", STATE_DIR }
   local f = assert(io.open(STATE_FILE .. ".tmp", "w"))
   f:write(rex.json.encode(state, { indent = true }))
@@ -1022,6 +1043,7 @@ local function report_items(force)
 end
 
 local function poll()
+  if replaced() then return end
   view.last_try = os.time()
   view.check_soon = nil
   os.remove(CHECK_NOW)
@@ -1077,6 +1099,7 @@ end
 -- Every 30 seconds: which tickets have a session open or an export running,
 -- so a ticket you start on leaves "Needs you" without waiting for a check.
 local function under_way_refresh()
+  if replaced() then return end
   local was = {}
   for _, t in ipairs((state and state.tickets) or {}) do was[t.ticket] = under_way(t) end
   if export_command then view.exports = running_exports() end
@@ -1114,7 +1137,7 @@ poll()
 -- Check when the interval for now has passed since the last check, so going
 -- on call shortens the wait at once. A failed check waits a full interval too.
 rex.every(15, function()
-  if view.busy then return end
+  if view.busy or replaced() then return end
   refresh_shifts()
   local asked = io.open(CHECK_NOW, "r")
   if asked then asked:close(); os.remove(CHECK_NOW) end
