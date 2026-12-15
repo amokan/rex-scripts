@@ -93,7 +93,9 @@ Claude starts even if the setup command fails, and its output stays in the pane.
 `rex do claude_review pr=OWNER/REPO#123 auto=true` opens the review session like any other, but
 starts Claude with `auto_prompt`, `auto_flags` and `auto_env`, and never asks anything: when
 several checkouts of the repository match, it stops with an error instead of asking which. The
-[PR review inbox](../pr-inbox/)'s `auto_review` setting starts these.
+[PR review inbox](../pr-inbox/)'s `auto_review` setting starts these. [Automatic PR
+reviews](AUTOMATIC-REVIEWS.md) explains how to set them up end to end, and what your review
+prompt, posting command and supervisor need to do.
 
 What an unattended review may do is up to your review prompt and `auto_flags`. To let it post
 without a permission prompt, allow one command that posts (and that refuses anything but a

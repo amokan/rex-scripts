@@ -94,6 +94,7 @@ require("review").setup{
   -- Allow only the one command that posts, and make that command refuse
   -- anything but a comment review. Auto runs also get REX_PR_AUTO_LOG, the
   -- file where they record what they did, which the PR inbox reads.
+  -- reviews/AUTOMATIC-REVIEWS.md explains how to set these up.
   -- auto_prompt = "/my-review {url} unattended",
   -- auto_flags = { "--allowedTools", "Bash(~/bin/post-review.sh:*)" },
   -- auto_env = { POST_DRY_RUN = "1" },

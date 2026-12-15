@@ -42,7 +42,8 @@ Then `rex config reload`. To check what it would list: `rex do claude_pr_inbox d
 
 With `auto_review` set, the watcher starts an unattended review (the reviews workflow's
 `claude_review auto=true`, with its `auto_prompt`) of each new head commit of the PRs waiting on
-you. Each PR's card says where its first pass is: queued, running, posted, its verdict when it
+you. [Automatic PR reviews](../reviews/AUTOMATIC-REVIEWS.md) covers setting them up, from the
+review prompt and posting command to turning on posting one repository at a time. Each PR's card says where its first pass is: queued, running, posted, its verdict when it
 posted nothing, held for you, with the supervisor (see the reviews workflow's `supervisor`), or
 stuck waiting on you in its session. When a review records how many
 things it left unverified (`open` in its record), the card adds "N unverified" in yellow, so a soft
