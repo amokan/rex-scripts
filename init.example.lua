@@ -91,9 +91,11 @@ require("review").setup{
   -- Optional: unattended reviews (`claude_review auto=true`), which the PR
   -- inbox's auto_review starts. The first message, more claude arguments (a
   -- list: each item is one argument), and environment variables for Claude.
-  -- Allow only the one command that posts, and make that command refuse
-  -- anything but a comment review. Auto runs also get REX_PR_AUTO_LOG, the
-  -- file where they record what they did, which the PR inbox reads.
+  -- Allow only the one command that posts, make that command refuse to post
+  -- anything but a comment review, and keep approving out of the allowed
+  -- list, so the permission check sees it. Auto runs also get
+  -- REX_PR_AUTO_LOG, the file where they record what they did, which the PR
+  -- inbox reads.
   -- reviews/AUTOMATIC-REVIEWS.md explains how to set these up.
   -- auto_prompt = "/my-review {url} unattended",
   -- auto_flags = { "--allowedTools", "Bash(~/bin/post-review.sh:*)" },

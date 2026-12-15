@@ -2,8 +2,9 @@
 
 With these turned on, the [PR review inbox](../pr-inbox/) runs an unattended first-pass review
 on each new head commit of the PRs waiting on you. Each pass runs in its own review session and
-worktree, like the ones you start yourself. A pass can post a comment-only review, record that it
-found nothing to post, or leave its findings in its session for you.
+worktree, like the ones you start yourself. A pass can post a comment review with its findings,
+questions and notes, record that it found nothing to post, ask you in its session whether to
+approve the PR, or leave its findings in its session for you.
 
 Rex covers the scheduling, sessions, worktrees, holds and the board. You supply three pieces it
 doesn't ship:
@@ -41,20 +42,32 @@ themselves are documented in the [reviews README](README.md#unattended-reviews) 
 normal review skill with a flag, e.g. `/my-review {url} unattended`, and the skill has a section
 for that mode. That section should say:
 
-- **Ask nothing.** Nobody is there to answer, so a question just leaves the session blocked, and
-  the card then shows "stuck: needs you in its session". Anything that would need a question goes
-  in the verdict as an open item.
+- **Ask nothing while reviewing.** Nobody may be there to answer for hours, so a question just
+  leaves the session blocked, and the card shows "stuck: needs you in its session". Anything that
+  would need a question goes in the review as a question for the author, or an open item.
+- **Take current state from the default branch, not the worktree.** The worktree is the PR head.
+  Files the PR doesn't change are as the default branch was when the PR branched off, and for a
+  stacked PR that can be days old. Any claim about what runs now, a config or version value, or
+  what the default branch does, comes from `git show origin/main:<path>`. Before the verdict,
+  `git diff --stat $(git merge-base HEAD origin/main) origin/main -- <files it cites>` shows which
+  of them changed since; re-read those.
 - **Review the head you were started on, and post against it.** If the PR moves while the review
   runs, the posting command refuses, and the watcher starts a new pass for the new head.
 - **Re-reviews.** Each new head gets its own pass. Have the prompt find earlier first passes
   (start their bodies with a marker such as 🤖) and post only findings that aren't already in a
   review thread.
-- **What gets posted.** Only findings you'd stand behind with nobody checking. Questions, nits
-  and anything unverified stay in the verdict.
+- **What gets posted.** Findings you'd stand behind with nobody checking, questions for the
+  author, and notes worth their time (what was verified, what the verdict waits on). A question
+  states as fact only what was checked, and says so when its premise is unconfirmed. Nits and
+  unverified findings stay in the verdict.
 - **Use the posting command exactly as allowed.** Run it on its own, with no `cd` or `&&` in
   front, so it matches the `--allowedTools` rule. Never write to GitHub any other way.
 - **What to do on each exit:** posted, nothing to post, held (finish as an attended review, with
   the findings ready for you), refused (say why in the verdict).
+- **Ask, don't just stop.** Once the review is posted or recorded, a run that has more to do asks
+  you in its session, after recording the question so the card says it needs you: "approve this?"
+  when the verdict is a plain approve and posting is on, or "post this for real?" after a dry
+  run. Ending with findings that nobody sees is the failure to avoid.
 - **End with the verdict** and what was posted, so the session reads well when you open it later.
 
 ## 2. The posting command
@@ -63,8 +76,8 @@ Allow this one command in `auto_flags`, e.g.
 `{ "--allowedTools", "Bash(~/bin/post-review.sh:*)" }`, never `gh` as a whole. The review can
 then post without a permission prompt, but only through checks you control. It should:
 
-- **Only post comment reviews.** Refuse any `event` other than `COMMENT`, so a pass can never
-  approve or request changes.
+- **Post comment reviews only.** Refuse any `event` other than `COMMENT`. Approving goes through
+  a separate entry point (below), and nothing requests changes.
 - **Check the head.** Refuse unless `commit_id` is the PR's current head.
 - **Refuse when you have a pending review on the PR.** GitHub allows one pending review per user,
   and the bot posts as you.
@@ -80,8 +93,17 @@ then post without a permission prompt, but only through checks you control. It s
   one repo at a time with `auto_env_rules`.
 - **Record every outcome** in `$REX_PR_AUTO_LOG`, including refusals.
 
-It needs three modes: one to post a review, one to record "nothing to post" with the verdict, and
-with a supervisor, one to record that a draft was submitted.
+Its modes: post a review; record "nothing to post" with the verdict; with a supervisor, record
+that a draft was submitted; record that the review is asking you something (`awaiting: "you"`),
+and record your answer when it posts nothing more.
+
+**Approving.** Approving under your account counts toward a PR's required reviews, so keep it out
+of the pre-allowed command: give it its own entry point that isn't in `auto_flags`, so Claude
+Code's permission check sees every call. Have it refuse unless the log's last record for that
+head asked you to approve, the supervisor approved the draft, the PR isn't held, dry run is off,
+and the head hasn't moved. The review runs it only after you answer yes. In Claude Code's auto
+mode, the permission check is a classifier that reads the session, including your answer, so the
+prompt's "only after a yes" is what you rely on there.
 
 ### The log
 
@@ -103,7 +125,9 @@ repository, PR number and head commit. For each head, the last record wins.
 | `dry_run` | dry run | `true` |
 | `held` | held | `true` |
 | `refused` | refused | `true` |
-| `awaiting` | submitted | e.g. `"supervisor"`: the draft is with the supervisor, and the pass isn't finished yet |
+| `awaiting` | waiting | `"supervisor"`: the draft is with the supervisor, and the pass isn't finished yet. `"you"`: the pass posted or recorded its result and asks you something in its session; it holds no slot, and its result shows once the session closes |
+| `ask` | asking you | what it asks: `"approve"` or `"post"` (post a dry run's review for real) |
+| `approved` | approved | `true` once you said yes and the approval was posted; `node_id` is the approval's |
 
 ## 3. The supervisor (optional)
 
@@ -118,8 +142,12 @@ Rex supplies the name (`REX_PR_SUPERVISOR`) and a folder (`REX_PR_SUPERVISE_DIR`
 sides talk is up to your prompts and scripts. A layout that works:
 
 - **One folder per PR head** under `REX_PR_SUPERVISE_DIR`, e.g. `owner__repo__N__<sha>`. The review
-  writes `draft.md` there (the verdict, each finding, and evidence for each: a command and its
-  output, or the file:line it read) and, when it means to post, `review.json`.
+  writes `draft.md` there (the verdict, each finding, question and note, and evidence for each: a
+  command and its output, or the file:line it read and at which revision) and, when it means to
+  post, `review.json`.
+- **Check freshness first.** Evidence can be cited and still stale. Have the supervisor diff the
+  files the draft cites between the PR's merge-base and `origin/main`, and push back on any claim
+  that rests on a file that changed there, or on current state read from the worktree.
 - **Submit.** The review runs the posting command's submit mode, which records `awaiting`. Then it
   sends the supervisor one line naming the folder, with Claude Code's `SendMessage` to
   `REX_PR_SUPERVISOR`, and ends its turn.
@@ -149,7 +177,7 @@ supervisor" until you close the review session.
    anything.
 6. Let it run, and read a few finished sessions next to their "dry run: would post N" cards.
 7. When you trust it for a repository, add an `auto_env_rules` entry that turns dry run off there.
-   Raise the limits when you're ready.
+   That also lets its reviews ask you to approve. Raise the limits when you're ready.
 
 To run one pass by hand: `rex do claude_review pr=OWNER/REPO#123 auto=true`.
 
@@ -159,7 +187,9 @@ To run one pass by hand: `rex do claude_review pr=OWNER/REPO#123 auto=true`.
 |---|---|---|
 | first pass queued | the limits are full | the running passes; `auto_review` limits |
 | didn't start: … | `claude_review` failed, e.g. more than one checkout matched | the message; `project_roots` |
-| stuck: needs you in its session | Claude is waiting on a prompt: a question, or a command that `auto_flags` doesn't allow | the session; the prompt's unattended section or `auto_flags` |
+| needs your OK in its session: approve it? / post it for real? | the pass is done and asks you | the session: answer it |
+| stuck: needs you in its session | Claude is waiting on a prompt it shouldn't have asked yet: a question mid-review, or a command that `auto_flags` doesn't allow | the session; the prompt's unattended section or `auto_flags` |
+| approved with your OK | you said yes, and the approval was posted | the PR |
 | with the supervisor | a submitted draft is waiting | the supervisor's session |
 | ended without a result | Claude stopped before the posting command recorded anything | the session; the log |
 | closed before a result | the review session was closed mid-run | nothing posts for that head; run one by hand |

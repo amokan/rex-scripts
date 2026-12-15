@@ -44,8 +44,10 @@ With `auto_review` set, the watcher starts an unattended review (the reviews wor
 `claude_review auto=true`, with its `auto_prompt`) of each new head commit of the PRs waiting on
 you. [Automatic PR reviews](../reviews/AUTOMATIC-REVIEWS.md) covers setting them up, from the
 review prompt and posting command to turning on posting one repository at a time. Each PR's card says where its first pass is: queued, running, posted, its verdict when it
-posted nothing, held for you, with the supervisor (see the reviews workflow's `supervisor`), or
-stuck waiting on you in its session. When a review records how many
+posted nothing, held for you, with the supervisor (see the reviews workflow's `supervisor`),
+waiting for your OK in its session (to approve, or to post a dry run for real), approved with
+your OK, or stuck waiting on you in its session. A review waiting for your OK doesn't count
+toward the limits. When a review records how many
 things it left unverified (`open` in its record), the card adds "N unverified" in yellow, so a soft
 verdict doesn't read like a solid one. A review's result shows within 15 seconds of being
 recorded; the watcher doesn't wait for its next check.

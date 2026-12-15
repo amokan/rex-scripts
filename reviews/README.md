@@ -98,8 +98,9 @@ reviews](AUTOMATIC-REVIEWS.md) explains how to set them up end to end, and what 
 prompt, posting command and supervisor need to do.
 
 What an unattended review may do is up to your review prompt and `auto_flags`. To let it post
-without a permission prompt, allow one command that posts (and that refuses anything but a
-comment review), not `gh` as a whole. Auto runs get `REX_PR_AUTO_LOG`: the file
+without a permission prompt, allow one command that posts (and that refuses to post anything but
+a comment review), not `gh` as a whole. Keep approving out of that command, so the permission check
+sees it. Auto runs get `REX_PR_AUTO_LOG`: the file
 (`~/.local/state/rex-workflows/pr-auto-reviews.jsonl`) where that command records what it did,
 one JSON line per review with `repo` (`owner/repo`), `number`, `head`, `posted`, `at` (when, in
 UTC, as `2026-01-31T17:05:00Z`), and for a posted review its `node_id`, `url` and `comments`. The PR review inbox reads it. They also get `REX_PR_HOLD_DIR`

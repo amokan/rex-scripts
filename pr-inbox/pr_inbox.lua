@@ -368,6 +368,10 @@ if rex.args == nil then
   local function outcome(r)
     local open = tonumber(r.open) or 0
     local unverified = open > 0 and (", " .. open .. " unverified") or ""
+    if r.approved then
+      return { text = "🤖 approved with your OK (" .. (r.comments or 0) .. " comments" .. unverified .. ")",
+               url = r.url, posted = true }
+    end
     if r.posted then
       return { text = "🤖 first pass posted (" .. (r.comments or 0) .. " comments" .. unverified .. ")",
                url = r.url, posted = true }
@@ -450,11 +454,16 @@ if rex.args == nil then
             -- A draft with the supervisor: the review isn't done, and it still
             -- holds its place, since pushback can send it back to work.
             local waiting = done ~= nil and done.awaiting ~= nil
-            if waiting then done = nil end
+            -- A review that has posted or recorded its result and asks you
+            -- something in its session (approve? post for real?). It holds
+            -- no slot; once its session is closed, its result shows.
+            local asking = waiting and done.awaiting == "you"
+            local ask = asking and done.ask
             local sid = session_with_tab("review " .. p.repo .. "#" .. p.number)
+            if waiting and not (asking and sid == nil) then done = nil end
             local cstate = sid and claude_state(sid)
             local mine = rec and rec.started_head == head and not done
-            local running = mine and sid ~= nil
+            local running = mine and sid ~= nil and not asking
               and (cstate == "working" or waiting or now - (rec.started_at or 0) < STARTING)
             if running then
               busy.total = busy.total + 1
@@ -462,6 +471,9 @@ if rex.args == nil then
             end
             if v.isDraft then statuses[url] = { text = "draft: no first pass" }
             elseif done then statuses[url] = outcome(done)
+            elseif asking then
+              statuses[url] = { text = "🤖 needs your OK in its session: "
+                .. (ask == "approve" and "approve it?" or "post it for real?") }
             elseif mine and sid and cstate == "blocked" then statuses[url] = { text = "🤖 first pass stuck: needs you in its session" }
             elseif running and waiting and cstate ~= "working" then
               statuses[url] = { text = "🤖 first pass with the supervisor" }
