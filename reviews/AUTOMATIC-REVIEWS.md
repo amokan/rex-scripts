@@ -88,9 +88,13 @@ then post without a permission prompt, but only through checks you control. It s
   creates and removes these files.
 - **Wait for the supervisor** when `REX_PR_SUPERVISOR` is set: refuse to post or record anything
   until the draft is approved (below).
-- **Support a dry run.** An environment variable such as `POST_DRY_RUN=1` runs every check and
-  records what would have been posted, without posting. Set it in `auto_env` and turn it off for
-  one repo at a time with `auto_env_rules`.
+- **Support posting modes.** An environment variable such as `POST_MODE` picks what posting does:
+  `post` posts the comment review; `draft` creates a pending review instead, which only you see
+  until you submit it; `dry-run` runs every check and records what would have been posted,
+  without posting. Set the default in `auto_env` and change it one repo at a time with
+  `auto_env_rules`. A draft's body is replaced by whatever you type in GitHub's "Finish your
+  review" dialog, so in draft mode the prompt should put every note and question in an inline
+  comment, and the command can refuse a draft with notes in its body.
 - **Record every outcome** in `$REX_PR_AUTO_LOG`, including refusals.
 
 Its modes: post a review; record "nothing to post" with the verdict; with a supervisor, record
@@ -123,6 +127,7 @@ repository, PR number and head commit. For each head, the last record wins.
 | `open` | optional | how many items the review left unverified; the card adds "N unverified" |
 | `verdict` | nothing to post | the verdict line; the card shows its first sentence |
 | `dry_run` | dry run | `true` |
+| `draft` | draft | `true`: a pending review only you see; `url` opens it, `node_id` is its ID |
 | `held` | held | `true` |
 | `refused` | refused | `true` |
 | `awaiting` | waiting | `"supervisor"`: the draft is with the supervisor, and the pass isn't finished yet. `"you"`: the pass posted or recorded its result and asks you something in its session; it holds no slot, and its result shows once the session closes |
@@ -190,6 +195,7 @@ To run one pass by hand: `rex do claude_review pr=OWNER/REPO#123 auto=true`.
 | needs your OK in its session: approve it? / post it for real? | the pass is done and asks you | the session: answer it |
 | stuck: needs you in its session | Claude is waiting on a prompt it shouldn't have asked yet: a question mid-review, or a command that `auto_flags` doesn't allow | the session; the prompt's unattended section or `auto_flags` |
 | approved with your OK | you said yes, and the approval was posted | the PR |
+| draft review ready for you | draft mode created a pending review | the PR: submit it from "Finish your review", or edit it first |
 | with the supervisor | a submitted draft is waiting | the supervisor's session |
 | ended without a result | Claude stopped before the posting command recorded anything | the session; the log |
 | closed before a result | the review session was closed mid-run | nothing posts for that head; run one by hand |

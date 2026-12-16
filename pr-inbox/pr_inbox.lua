@@ -376,6 +376,10 @@ if rex.args == nil then
       return { text = "🤖 first pass posted (" .. (r.comments or 0) .. " comments" .. unverified .. ")",
                url = r.url, posted = true }
     end
+    if r.draft then
+      return { text = "🤖 draft review ready for you (" .. (r.comments or 0) .. " comments" .. unverified .. ")",
+               url = r.url }
+    end
     if r.refused then return { text = "🤖 post refused; see its session" } end
     if r.held then return { text = "🤖 first pass held: its comments wait in its session" .. unverified } end
     if r.dry_run and r.comments then
