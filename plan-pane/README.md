@@ -58,6 +58,39 @@ rex do claude_plan_pane show=true block="$REX_BLOCK"
 `show=true` only shows the pane, leaving one that's already open alone, and `show=false` only hides
 it. Without `show` the action toggles.
 
+## Checklist
+
+A second action, Claude: Show or Hide Plan Checklist, shows the same plan file below the Claude
+terminal instead, across its full width and without the activity:
+
+```
+14:50–17:00 Arizona: 2h10m free                                         1/4 ▰▰▱▱▱▱▱▱
+
+1 ✓ 14:50 [40m] Reply on the exports thread as promised
+    ↗ Slack thread  https://example.slack.com/archives/C0123/p1700000000000100
+2 ▶ 15:30 [20m] Triage ENG-110 and ENG-107: both wait on the same answer
+    ↗ ENG-110  https://linear.app/acme/issue/ENG-110
+    ↗ ENG-107  https://linear.app/acme/issue/ENG-107
+3 ○ 15:50 [35m] Re-review acme/api#3974
+    ↗ acme/api#3974  https://github.com/acme/api/pull/3974
+
+Tell Claude "done 3" to tick item 3.
+```
+
+Items are numbered in file order, and each link in an item, a markdown link or a bare URL, gets a
+row of its own with its full address. Links are terminal hyperlinks, so one cut short to fit the
+width still opens the whole address. The checklist is read-only: tell Claude which item is done,
+by number or by name, and it ticks it in the file. A Claude opens it below itself with:
+
+```sh
+rex do claude_plan_checklist show=true block="$REX_BLOCK"
+```
+
+`show` works as it does for the pane. Both views can be open at once.
+
+The side pane shows links as hyperlinks too, with short labels such as `acme/api#3974`, so a long
+address never wraps into pieces the terminal can't open.
+
 ## Activity
 
 The activity comes from Claude Code's transcript of the session. The pane finds it from the
@@ -80,6 +113,8 @@ Add the `plan_pane` block from [`init.example.lua`](../init.example.lua) to
 |---|---|---|
 | `key` | none | key binding for Claude: Show or Hide Plan Pane |
 | `width` | `0.38` | the pane's share of the width, beside the terminal it follows |
+| `checklist_key` | none | key binding for Claude: Show or Hide Plan Checklist |
+| `checklist_height` | `0.4` | the checklist's share of the height, below the terminal it follows |
 
 The pane closes itself when the terminal it follows closes. Plan files stay in the folder until
 you remove them.

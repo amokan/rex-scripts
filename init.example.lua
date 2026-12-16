@@ -320,6 +320,8 @@ require("inbox").setup{
 require("plan_pane").setup{
   key = "ctrl+space>p",                -- Claude: Show or Hide Plan Pane
   -- width = 0.38,                     -- the pane's share of the width
+  -- checklist_key = "ctrl+space>shift+p", -- Claude: Show or Hide Plan Checklist
+  -- checklist_height = 0.4,           -- the checklist's share of the height
 }
 
 
