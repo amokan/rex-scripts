@@ -35,8 +35,9 @@
 --
 --     -- Investigation templates. Each input is asked for in turn; a `window`
 --     -- input offers time windows and fills in times in `timezones`, and a
---     -- `choices` input offers its list (you can type something else). `key`
---     -- (optional) starts that investigation directly.
+--     -- `choices` input offers its list (you can type something else). Each
+--     -- one is also a palette entry, "Claude: <title>"; `key` (optional)
+--     -- starts it directly.
 --     investigations = {
 --       { title = "Errors for a customer project", workspace = "data",
 --         inputs = { { name = "ref", title = "Project ref" }, { name = "window", window = true } },
@@ -345,6 +346,39 @@ local function ask_input(input)
     value = input.value }
 end
 
+local function investigate(ctx, args)
+  local index = args.template
+  if index == nil then
+    local items = {}
+    for i, inv in ipairs(opts.investigations) do
+      items[#items + 1] = { id = tostring(i), title = inv.title, subtitle = inv.workspace, icon = "database" }
+    end
+    local id = rex.ui.pick{ title = "Investigate", placeholder = "Filter", items = items }
+    if id == nil then return end
+    index = tonumber(id)
+  end
+  local inv = opts.investigations[index]
+  if inv == nil then error("no investigation " .. tostring(index), 0) end
+
+  local values = {}
+  for k, v in pairs(args.values or {}) do values[k] = v end
+  for _, input in ipairs(inv.inputs or {}) do
+    if values[input.name] == nil then
+      if input.window and args.values and args.values[input.name .. "_seconds"] then
+        values[input.name] = describe_window(args.values[input.name .. "_seconds"], "the window")
+      else
+        local v = ask_input(input)
+        if v == nil then return end
+        values[input.name] = v
+      end
+    end
+  end
+  local prompt = fill(inv.prompt, values)
+  local item = fill(inv.label or inv.title, values)
+  if args.dry_run then return { workspace = inv.workspace, item = item, prompt = prompt } end
+  return open_session(ctx, inv.workspace, item, prompt)
+end
+
 rex.action{
   name = "claude_investigate",
   title = "Claude: Start Investigation…",
@@ -355,39 +389,26 @@ rex.action{
     values = "object?",      -- input values by name, skipping those questions
     dry_run = "boolean?",
   },
-  run = function(ctx, args)
-    local index = args.template
-    if index == nil then
-      local items = {}
-      for i, inv in ipairs(opts.investigations) do
-        items[#items + 1] = { id = tostring(i), title = inv.title, subtitle = inv.workspace, icon = "database" }
-      end
-      local id = rex.ui.pick{ title = "Investigate", placeholder = "Filter", items = items }
-      if id == nil then return end
-      index = tonumber(id)
-    end
-    local inv = opts.investigations[index]
-    if inv == nil then error("no investigation " .. tostring(index), 0) end
-
-    local values = {}
-    for k, v in pairs(args.values or {}) do values[k] = v end
-    for _, input in ipairs(inv.inputs or {}) do
-      if values[input.name] == nil then
-        if input.window and args.values and args.values[input.name .. "_seconds"] then
-          values[input.name] = describe_window(args.values[input.name .. "_seconds"], "the window")
-        else
-          local v = ask_input(input)
-          if v == nil then return end
-          values[input.name] = v
-        end
-      end
-    end
-    local prompt = fill(inv.prompt, values)
-    local item = fill(inv.label or inv.title, values)
-    if args.dry_run then return { workspace = inv.workspace, item = item, prompt = prompt } end
-    return open_session(ctx, inv.workspace, item, prompt)
-  end,
+  run = investigate,
 }
+
+-- Each investigation also gets an action of its own, so the command palette
+-- lists it by its title (with its key, if it has one).
+local function investigation_action(i, inv)
+  local slug = inv.title:lower():gsub("[^%w]+", "_"):gsub("^_+", ""):gsub("_+$", "")
+  local name = "claude_investigate_" .. (slug ~= "" and slug or tostring(i))
+  rex.action{
+    name = name,
+    title = "Claude: " .. inv.title,
+    description = "Start the \"" .. inv.title .. "\" investigation in " .. inv.workspace .. ".",
+    category = "Claude",
+    args = { values = "object?", dry_run = "boolean?" },
+    run = function(ctx, args)
+      return investigate(ctx, { template = i, values = args.values, dry_run = args.dry_run })
+    end,
+  }
+  return name
+end
 
 -- Setup ----------------------------------------------------------------------
 
@@ -404,8 +425,15 @@ function M.setup(user)
   end
   if opts.open_key then rex.bind(opts.open_key, "claude_open") end
   if opts.investigate_key then rex.bind(opts.investigate_key, "claude_investigate") end
+  local names = {}
   for i, inv in ipairs(opts.investigations) do
-    if inv.key then rex.bind(inv.key, "claude_investigate", { template = i }) end
+    if type(inv.title) ~= "string" or inv.title == "" then
+      error("launch.setup: investigation " .. i .. " needs a title", 2)
+    end
+    local name = investigation_action(i, inv)
+    if names[name] then error("launch.setup: two investigations are titled \"" .. inv.title .. "\"", 2) end
+    names[name] = true
+    if inv.key then rex.bind(inv.key, name) end
   end
   return M
 end

@@ -41,7 +41,7 @@ Dry runs print the workspace, session name and prompt without opening anything.
 | `open_key`, `investigate_key` | key bindings |
 | `workspaces` | `name = { dir = "...", command = "..." }`: where a session starts and the command typed there |
 | `routes` | clipboard rules, tried in order; see [`init.example.lua`](../init.example.lua) |
-| `investigations` | templates: `title`, `workspace`, `inputs`, `label`, `prompt`, and optionally `key` (a key binding that starts that template directly) |
+| `investigations` | templates: `title`, `workspace`, `inputs`, `label`, `prompt`, and optionally `key` (a key binding that starts that template directly). Each template is also its own command palette entry, "Claude: <title>" (`claude_investigate_<title in snake case>`), so titles must differ |
 | `timezones` | `{ name, hours from UTC }` pairs for time windows; default UTC only |
 | `windows` | `{ id, seconds, words }` time windows a `window` input offers, e.g. `{ "1h", 3600, "the last hour" }`; default 15 minutes, 1 hour, 6 hours, 24 hours and 7 days |
 | `clipboard` | the command that prints the clipboard; default `{ "pbpaste" }` (macOS), e.g. `{ "wl-paste" }` on Linux |
