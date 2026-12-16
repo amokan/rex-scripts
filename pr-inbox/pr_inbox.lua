@@ -368,6 +368,9 @@ if rex.args == nil then
   local function outcome(r)
     local open = tonumber(r.open) or 0
     local unverified = open > 0 and (", " .. open .. " unverified") or ""
+    if r.dismissed then
+      return { text = "🤖 approval dismissed" .. (r.answer and (": " .. r.answer) or "") .. unverified, url = r.url }
+    end
     if r.approved then
       return { text = "🤖 approved with your OK (" .. (r.comments or 0) .. " comments" .. unverified .. ")",
                url = r.url, posted = true }
@@ -901,7 +904,7 @@ local shown = {}       -- record id -> "repo#N"
 
 -- First-pass reviews: start what's due, and keep PRs whose first pass was
 -- posted (which takes them out of GitHub's list) until you review them.
--- Returns the PRs to show: those waiting, then those extra ones.
+-- Returns the PRs to show, newest first.
 local function first_passes(prs)
   local res, aerr = rex.invoke("claude_pr_auto_review", { prs = prs })
   if res == nil then
@@ -911,6 +914,9 @@ local function first_passes(prs)
   local all = {}
   for _, p in ipairs(prs) do all[#all + 1] = p end
   for _, p in ipairs(res.extra or {}) do all[#all + 1] = p end
+  -- The PRs kept after their first pass left GitHub's list come back
+  -- unordered; sort them in with the rest (ISO times sort as strings).
+  table.sort(all, function(a, b) return (a.created_at or "") > (b.created_at or "") end)
   local statuses = res.statuses or {}
   for _, p in ipairs(all) do
     p.auto = statuses[p.url]

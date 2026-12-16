@@ -105,7 +105,11 @@ and record your answer when it posts nothing more.
 of the pre-allowed command: give it its own entry point that isn't in `auto_flags`, so Claude
 Code's permission check sees every call. Have it refuse unless the log's last record for that
 head asked you to approve, the supervisor approved the draft, the PR isn't held, dry run is off,
-and the head hasn't moved. The review runs it only after you answer yes. In Claude Code's auto
+the head hasn't moved, and nobody has reviewed or commented since the review last read the PR.
+For that last check, have the review record which reviews and comments it has read (their IDs
+and update times), and have both the "approve?" question and the approve step re-fetch them and
+refuse, printing what's new. Teammates review while a pass runs, and your answer can take a
+while: run the check right before the approval goes up, not only when the review starts. The review runs it only after you answer yes. In Claude Code's auto
 mode, the permission check is a classifier that reads the session, including your answer, so the
 prompt's "only after a yes" is what you rely on there.
 
@@ -133,6 +137,7 @@ repository, PR number and head commit. For each head, the last record wins.
 | `awaiting` | waiting | `"supervisor"`: the draft is with the supervisor, and the pass isn't finished yet. `"you"`: the pass posted or recorded its result and asks you something in its session; it holds no slot, and its result shows once the session closes |
 | `ask` | asking you | what it asks: `"approve"` or `"post"` (post a dry run's review for real) |
 | `approved` | approved | `true` once you said yes and the approval was posted; `node_id` is the approval's |
+| `dismissed` | dismissed | `true` when an approval the pass posted was dismissed later; `answer` says why |
 
 ## 3. The supervisor (optional)
 
@@ -195,6 +200,7 @@ To run one pass by hand: `rex do claude_review pr=OWNER/REPO#123 auto=true`.
 | needs your OK in its session: approve it? / post it for real? | the pass is done and asks you | the session: answer it |
 | stuck: needs you in its session | Claude is waiting on a prompt it shouldn't have asked yet: a question mid-review, or a command that `auto_flags` doesn't allow | the session; the prompt's unattended section or `auto_flags` |
 | approved with your OK | you said yes, and the approval was posted | the PR |
+| approval dismissed: … | the approval was dismissed later, e.g. over a teammate's finding | the PR |
 | draft review ready for you | draft mode created a pending review | the PR: submit it from "Finish your review", or edit it first |
 | with the supervisor | a submitted draft is waiting | the supervisor's session |
 | ended without a result | Claude stopped before the posting command recorded anything | the session; the log |
