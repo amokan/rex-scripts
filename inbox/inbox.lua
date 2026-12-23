@@ -155,6 +155,8 @@ rex.action{
     local stage = mode == "stage"
 
     -- Each inbox starts its own; what didn't start is listed here, with why.
+    -- With several PRs, the PR inbox starts them in the background and lists
+    -- its own.
     local result, failed = { stage = stage }, {}
     local function fail(id, err)
       failed[#failed + 1] = { id = id, title = (id:gsub("^https://github%.com/", "")),

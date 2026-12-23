@@ -19,7 +19,8 @@ which ones to review. Needs the [reviews](../reviews/) workflow for the picker a
   - **Stage them:** each gets its review session in the PR's worktree with the review command typed
     at the prompt but not run. The session shows as ready for you; press Return in it to start.
   PRs with no local checkout (under the reviews workflow's `project_roots`, with that origin) are
-  marked in the list and on the watcher's board. Any review that doesn't start is listed afterwards
+  marked in the list and on the watcher's board. Several reviews start one after another in the
+  background, a few seconds each. Any review that doesn't start is listed afterwards
   with the reason, including the `gh repo clone` command to fix a missing checkout.
 - **Claude: Show PR Review Inbox** switches to the watcher's session.
 

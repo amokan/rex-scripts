@@ -49,7 +49,9 @@ local HOME = os.getenv("HOME") or ""
 -- Rex runs actions with only the system folders on PATH, so gh isn't found
 -- there. Commands get a fuller one, with the `path` argument's folders first.
 local DEFAULT_PATH = { "/opt/homebrew/bin", "/usr/local/bin", HOME .. "/.local/bin",
-  HOME .. "/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin" }
+  HOME .. "/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+  -- The rex command inside the Rex app, when it isn't in any of those.
+  HOME .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS" }
 local PATH = table.concat(DEFAULT_PATH, ":")
 
 -- `path` as one ":"-separated string, from a string or a list of folders.
@@ -195,6 +197,34 @@ if rex.args == nil then
     end,
   }
 
+  -- Run detached by `rex do -e`: starts reviews one after another. Rex stops an
+  -- action after 30 seconds, which a few reviews can fill; from a script each
+  -- one gets 30 seconds of its own. What didn't start goes back to
+  -- claude_pr_inbox to show, since a script can't ask or show anything.
+  local STARTER = [[
+local failed = {}
+for _, url in ipairs(rex.args.prs) do
+  local r, err = rex.invoke("claude_review", { pr = url, stage = rex.args.stage })
+  if r == nil then failed[#failed + 1] = { pr = url, error = tostring(err or "no checkout was picked") } end
+end
+if #failed > 0 then
+  rex.exec{ "rex", "--timeout", "600s", "do", "claude_pr_inbox", "--args", rex.json.encode({ failed = failed }) }
+end
+]]
+
+  -- Lists the reviews that didn't start, each a { pr, error }, with why.
+  local function show_failed(failed)
+    local items = {}
+    for _, f in ipairs(failed) do
+      items[#items + 1] = { id = f.pr, title = (f.pr:gsub("^https://github%.com/", "")),
+        subtitle = tostring(f.error), icon = "branch" }
+    end
+    rex.ui.pick{
+      title = #items .. (#items == 1 and " review didn't start" or " reviews didn't start"),
+      items = items, confirm = "OK",
+    }
+  end
+
   rex.action{
     name = "claude_pr_inbox",
     title = "Claude: Pick PR Reviews…",
@@ -204,8 +234,10 @@ if rex.args == nil then
       prs = "array?",       -- PR links, skipping the picker
       stage = "boolean?",   -- with prs: stage instead of starting
       dry_run = "boolean?", -- only list what's waiting
+      failed = "array?",    -- only show these reviews that didn't start: { pr, error } each
     },
     run = function(ctx, args)
+      if args.failed then return show_failed(args.failed) end
       ensure_watcher()
       local urls, stage = args.prs, args.stage == true
       local prs
@@ -245,23 +277,24 @@ if rex.args == nil then
         stage = mode == "stage"
       end
 
+      if #urls > 1 then
+        local h, err = rex.exec.start({ "rex", "do", "-e", STARTER, "--args",
+          rex.json.encode({ prs = urls, stage = stage }) },
+          { env = { PATH = PATH }, detach = true, stdout = false, stderr = false })
+        if h == nil then error("couldn't start the reviews: " .. tostring(err), 0) end
+        return { stage = stage, starting = #urls }
+      end
+
       local done, failed = {}, {}
       for _, url in ipairs(urls) do
         local r, err = rex.invoke("claude_review", { pr = url, stage = stage })
+        if r == nil then err = err or "no checkout was picked" end
         done[#done + 1] = { pr = url, session_id = r and r.session_id,
           existing = r and r.existing, error = err }
-        if r == nil then
-          failed[#failed + 1] = { id = url, title = url:gsub("^https://github%.com/", ""),
-            subtitle = tostring(err), icon = "branch" }
-        end
+        if r == nil then failed[#failed + 1] = { pr = url, error = err } end
       end
-      -- Say which didn't start, and why, rather than leaving them out silently.
-      if #failed > 0 and args.prs == nil then
-        rex.ui.pick{
-          title = #failed .. (#failed == 1 and " review didn't start" or " reviews didn't start"),
-          items = failed, confirm = "OK",
-        }
-      end
+      -- Say what didn't start, and why, rather than leaving it out silently.
+      if #failed > 0 and args.prs == nil then show_failed(failed) end
       return { stage = stage, reviews = done, failed = #failed }
     end,
   }
