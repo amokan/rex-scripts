@@ -801,6 +801,8 @@ end
 -- A terminal hyperlink (OSC 8): clickable where the terminal supports it.
 local function link(url, text) return "\27]8;;" .. url .. "\7" .. (text or url) .. "\27]8;;\7" end
 local function short_url(url) return (url:gsub("^https?://", "")) end
+-- A link that switches Rex to a session, from its full ID ("session:…").
+local function session_link(id, text) return link("rex://session/" .. id, text) end
 
 -- The terminal's width and height, from Rex. The width is one short of the
 -- edge so lines never wrap.
@@ -936,7 +938,7 @@ local function render()
   for _, p in ipairs(items) do
     local tag = ""
     if p.auto and p.auto.held then tag = paint(C.yellow, "✋ held: you post") .. " " end
-    if p.session then tag = tag .. paint(C.green, "▶ session open") .. " "
+    if p.session then tag = tag .. paint(C.green, session_link(p.session, "▶ session open")) .. " "
     elseif not p.checkout then tag = tag .. paint(C.red, "✗ no local checkout") .. " " end
     cards[#cards + 1] = { item = true, "",
       spread(" " .. paint(C.yellow, "●") .. " " .. paint(C.bold, p.repo .. "#" .. p.number),
@@ -987,17 +989,23 @@ local function report(f)
   io.flush()
 end
 
--- Whether a review session is open for "repo#N", found by its tab label.
-local function session_open(name)
+-- Set each PR's `session` to the ID of its open review session, or nil. A
+-- review session is found by its tab label, "review repo#N".
+local function mark_sessions(prs)
+  if #prs == 0 then return end
+  local ids = {}
   local list = rex.call("session.attach_all", { event_scope = "session" })
   for _, s in ipairs((list and list.sessions) or {}) do
     local view = rex.session.view{ session_id = s.session_id }
     for _, w in ipairs((view and view.windows) or {}) do
       -- Any case: a repo's name in a link may differ in case from GitHub's.
-      if w.label and w.label:lower() == ("review " .. name):lower() then return true end
+      local label = w.label and w.label:lower()
+      if label and ids[label] == nil then ids[label] = s.session_id end
     end
   end
-  return false
+  for _, p in ipairs(prs) do
+    p.session = ids[("review " .. p.repo .. "#" .. p.number):lower()]
+  end
 end
 
 -- Checking -------------------------------------------------------------------
@@ -1049,7 +1057,6 @@ local function poll()
     p.checkout = checkouts[p.owner_repo:lower()] ~= nil
     local id = ("pr/" .. p.repo .. "-" .. p.number):gsub("[^%w_.+/-]", "-")
     now[id] = name
-    p.session = session_open(name)
     if not shown[id] then
       report{ state = "blocked", kind = "question", id = id, app = "pr-reviews",
               title = name, msg = p.title .. " (" .. p.author .. ")" }
@@ -1072,6 +1079,7 @@ local function poll()
       problem("couldn't remove " .. f.path .. ": " .. tostring(f.error))
     end
   end
+  mark_sessions(prs)
   items, checked = prs, os.time()
   report{ state = "idle", app = "pr-reviews",
           msg = #prs .. (#prs == 1 and " PR waiting on your review" or " PRs waiting on your review") }
@@ -1082,7 +1090,8 @@ render()
 poll()
 rex.every(every, poll)
 
--- Every 15 seconds: redraw, which keeps the countdown and ages current, and
+-- Every 15 seconds: redraw, which keeps the countdown and ages current, look
+-- again at which PRs have a session open, so their links stay good, and
 -- when a first pass recorded something (the log grew), show it now rather
 -- than at the next check.
 local AUTO_LOG = STATE_DIR .. "/pr-auto-reviews.jsonl"
@@ -1104,19 +1113,19 @@ rex.every(15, function()
     local fresh, missing = first_passes(waiting), false
     for _, p in ipairs(fresh) do
       local b = before[p.url]
-      if b then p.checkout, p.session = b.checkout, b.session else missing = true end
+      if b then p.checkout = b.checkout else missing = true end
     end
     if missing then
       local checkouts = rex.invoke("claude_review_checkouts") or {}
       for _, p in ipairs(fresh) do
         if before[p.url] == nil then
           p.checkout = checkouts[p.owner_repo:lower()] ~= nil
-          p.session = session_open(p.repo .. "#" .. p.number)
         end
       end
     end
     items = fresh
   end
+  mark_sessions(items)
   render()
 end)
 -- rex do prints a "listening" line once the script is set up; draw over it.

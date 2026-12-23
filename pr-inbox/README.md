@@ -11,9 +11,10 @@ which ones to review. Needs the [reviews](../reviews/) workflow for the picker a
   (you reviewed it, or it merged or closed) its item goes away. On every check it also removes the
   review worktrees of PRs you've approved or that merged or closed, once their review session is
   closed and nothing's been changed in them.
-  Its terminal shows a board, redrawn after each check: the PRs with their links (marked when a
-  review session is open), when it checks next, and in red any problem from the last 30 minutes
-  that the cards don't show, such as a worktree that couldn't be made.
+  Its terminal shows a board, redrawn after each check: the PRs with their links, when it
+  checks next, and in red any problem from the last 30 minutes that the cards don't show, such as
+  a worktree that couldn't be made. When a PR's review session is open, its card says
+  "▶ session open": click that to switch to the session.
 - **Claude: Pick PR Reviews…** lists those PRs. Tick the ones you want, then choose:
   - **Start now:** each gets its review session with Claude reviewing.
   - **Stage them:** each gets its review session in the PR's worktree with the review command typed

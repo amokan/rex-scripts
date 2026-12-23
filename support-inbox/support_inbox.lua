@@ -410,6 +410,8 @@ end
 -- A terminal hyperlink (OSC 8): clickable where the terminal supports it.
 local function link(url, text) return "\27]8;;" .. url .. "\7" .. (text or url) .. "\27]8;;\7" end
 local function short_url(url) return (url:gsub("^https?://", "")) end
+-- A link that switches Rex to a session, from its full ID ("session:…").
+local function session_link(id, text) return link("rex://session/" .. id, text) end
 
 -- The terminal's width and height, from Rex. The width is one short of the
 -- edge so lines never wrap.
@@ -909,7 +911,7 @@ local function render()
         paint(C.dim, (t.assignee or "unassigned") .. " · " .. ago(epoch(t.updated_at))) .. " ", w),
       "   " .. fit(t.subject, w - 4),
       spread("   " .. paint(C.blue, "↗ " .. link(front_url(t), short_url(front_url(t)))),
-        t.session and (paint(C.green, "▶ session open") .. " ") or "", w),
+        t.session and (paint(C.green, session_link(t.session, "▶ session open")) .. " ") or "", w),
     }
     if t.replied_at then
       local card = blocks[#blocks]
@@ -1007,16 +1009,16 @@ local function running_exports()
   return found
 end
 
--- Whether a launch session is open for a ticket, found by its tab label.
+-- The ID of the launch session open for a ticket, found by its tab label, or nil.
 local function session_open(tab)
   local list = rex.call("session.attach_all", { event_scope = "session" })
   for _, s in ipairs((list and list.sessions) or {}) do
     local v = rex.session.view{ session_id = s.session_id }
     for _, win in ipairs((v and v.windows) or {}) do
-      if win.label == tab then return true end
+      if win.label == tab then return s.session_id end
     end
   end
-  return false
+  return nil
 end
 
 -- Status items: one per ticket, blocked when it needs you; clear those that

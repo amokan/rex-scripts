@@ -19,7 +19,8 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
   team's last reply and after you started on it, the ticket needs you again, with "↩ customer replied" on its card. The rest are
   listed for reference.
   Its terminal shows a board: the tickets that need you, then the ones you're working on, then
-  the other open tickets, each with its Front link, plus when it checks next, what the last check cost, and
+  the other open tickets, each with its Front link and, when a session is open for it,
+  a "▶ session open" link that switches to that session, plus when it checks next, what the last check cost, and
   in red any problem from the last 30 minutes, such as a failed on-call lookup. Tickets waiting on the customer are only counted in the header: they need
   nothing until the customer replies, which opens them again. The picker still lists them.
 - **Claude: Pick Support Tickets…** lists the tickets from the watcher's last check, those that
