@@ -84,4 +84,4 @@ require("worklog").setup{
 | `path` | none | folders searched for `claude` and your CLIs before the usual ones: a list, or one string separated by `:` |
 
 The watcher keeps when it last swept each day in `~/.local/state/rex-workflows/worklog.json`. It
-stops with Ctrl-C, when its terminal closes, or when the Rex server restarts.
+stops with Ctrl-C, when a newer watcher starts, when its terminal closes, or when the Rex server restarts.

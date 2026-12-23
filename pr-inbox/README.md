@@ -54,7 +54,8 @@ verdict doesn't read like a solid one. A review's result shows within 15 seconds
 recorded; the watcher doesn't wait for its next check.
 
 - **Limits:** at most `max` run at once, and `per_repo["owner/repo"]` (or `per_repo.default`) per
-  repository. The rest are queued until a check finds room. A run counts while its Claude reports
+  repository. The rest are queued until a check finds room, or has time: Rex stops an
+  action after 30 seconds, so a check starts none after its first 12. A run counts while its Claude reports
   it's working, and for its first 10 minutes.
 - **Which PRs:** the ones on the board, minus drafts. A PR whose review session is already open
   gets no new pass; the card says so.
@@ -71,6 +72,8 @@ refuses to post: the review finishes as an attended one in its session, with its
 there for you, and the card says "✋ held: you post". A hold catches a pass only if it lands
 before the pass posts. Run it again on a held PR, from its key or the palette, to release it, or pass `release=true`. Holds are
 files in `~/.local/state/rex-workflows/pr-holds/`, one per PR, and stay until you release them.
+
+Only the newest watcher runs: starting another stops the earlier one at its next refresh.
 
 The reviews record what they did in `~/.local/state/rex-workflows/pr-auto-reviews.jsonl` (see
 the reviews workflow's README); the watcher keeps its own record of what it started in

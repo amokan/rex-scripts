@@ -216,6 +216,28 @@ local function recent_workdays(n)
   return list
 end
 
+-- Only the newest watcher runs. It claims this file at start, and one that's been
+-- replaced (its pane closing, a new one started) stops at its next check,
+-- so two never write the day's file at once.
+local OWNER_FILE = STATE_DIR .. "/worklog.owner"
+local owner = (rex.block_id or "") .. " " .. os.time() .. " " .. tostring({}):match("%x+$")
+rex.exec{ "mkdir", "-p", STATE_DIR }
+do
+  local f = assert(io.open(OWNER_FILE, "w"))
+  f:write(owner .. "\n")
+  f:close()
+end
+local function stop_if_replaced()
+  local f = io.open(OWNER_FILE, "r")
+  if f == nil then return end
+  local claim = f:read("*l")
+  f:close()
+  if claim == nil or claim == owner then return end
+  io.write("\27[H\27[JA newer work log is running, so this one stopped.\n")
+  io.flush()
+  rex.stop(0)
+end
+
 -- State: when each date was last swept, and the last sweep's result ------------
 
 local state = { swept = {} }
@@ -581,6 +603,9 @@ local function run_sweep(date, full)
   report("working", "Sweeping " .. date)
   render()
   local result, cost = sweep(date, from)
+  -- A sweep takes minutes. One replaced meanwhile writes nothing: the new
+  -- watcher sweeps the same time again.
+  stop_if_replaced()
   busy = nil
   if result == nil then
     state.last = { at = os.time(), date = date, error = tostring(cost) }
@@ -605,6 +630,7 @@ end
 -- the previous workday once after its hours ended; dates asked for by the
 -- sweep-now action.
 local function tick()
+  stop_if_replaced()
   if busy then return end
   local f = io.open(TRIGGER, "r")
   if f then

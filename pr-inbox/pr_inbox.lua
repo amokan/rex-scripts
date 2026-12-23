@@ -138,7 +138,8 @@ if rex.args == nil then
     for _, s in ipairs((list and list.sessions) or {}) do
       local view = rex.session.view{ session_id = s.session_id }
       for _, w in ipairs((view and view.windows) or {}) do
-        if w.label == label then return s.session_id end
+        -- Any case: a repo's name in a link may differ in case from GitHub's.
+        if w.label and w.label:lower() == label:lower() then return s.session_id end
         for _, layer in ipairs(w.layers or {}) do
           for _, b in ipairs(layer.blocks or {}) do
             if b.label == label then return s.session_id end
@@ -295,6 +296,10 @@ if rex.args == nil then
   end
   -- A run counts as busy this long after it starts, before its Claude reports.
   local STARTING = 600
+  -- Rex stops an action after 30 seconds, counting the actions it runs. No new
+  -- review starts once this many have passed; the rest wait for the next check.
+  local START_BY = 12
+  local ACTION_LIMIT = 30
 
   local function read_file(path)
     local f = io.open(path, "r")
@@ -324,6 +329,34 @@ if rex.args == nil then
           e.first_post = e.first_post or r.at
         end
         out[key] = e
+      end
+    end
+    return out
+  end
+
+  -- Written whole, then moved into place, so a stop midway can't leave half a file.
+  local function save_auto_state(state)
+    run{ "mkdir", "-p", STATE_DIR }
+    local f = io.open(AUTO_STATE .. ".tmp", "w")
+    if f == nil then return end
+    f:write(rex.json.encode(state))
+    f:close()
+    os.rename(AUTO_STATE .. ".tmp", AUTO_STATE)
+  end
+
+  -- What GitHub says about each PR, by URL, asked 8 at a time.
+  local function view_prs(urls)
+    local out = {}
+    for first = 1, #urls, 8 do
+      local started = {}
+      for i = first, math.min(first + 7, #urls) do
+        started[urls[i]] = rex.exec.start(
+          { "gh", "pr", "view", urls[i], "--json", "headRefOid,isDraft,state,reviews" },
+          { env = { PATH = PATH }, timeout = 10 })
+      end
+      for url, h in pairs(started) do
+        local r = h:wait()
+        out[url] = r and r.ok and decode(r.stdout) or nil
       end
     end
     return out
@@ -404,6 +437,7 @@ if rex.args == nil then
     },
     run = function(ctx, args)
       if not opts.auto_review then error("auto_review isn't set in pr_inbox.setup", 0) end
+      local began = os.time()
       local prs = args.prs
       if prs == nil then
         local err
@@ -430,6 +464,7 @@ if rex.args == nil then
         end
       end
 
+      local views = view_prs(order)
       local statuses, extra, want = {}, {}, {}
       local busy = { total = 0, repo = {} }
       for _, url in ipairs(order) do
@@ -437,8 +472,7 @@ if rex.args == nil then
         local rec = state.prs[url]
         local repo = p.owner_repo:lower()
         local lg = log[(repo .. "#" .. p.number):lower()] or { heads = {}, ids = {} }
-        local r = run({ "gh", "pr", "view", url, "--json", "headRefOid,isDraft,state,reviews" }, { timeout = 20 })
-        local v = r and r.ok and decode(r.stdout)
+        local v = views[url]
         if type(v) ~= "table" then
           statuses[url] = { text = "🤖 couldn't read the PR" }
           if c.extra then extra[#extra + 1] = p end
@@ -468,10 +502,16 @@ if rex.args == nil then
             local ask = asking and done.ask
             local sid = session_with_tab("review " .. p.repo .. "#" .. p.number)
             if waiting and not (asking and sid == nil) then done = nil end
+            -- A start that was cut off: with a session it did start; without
+            -- one, after the action's time is up, it never did, so it's due again.
+            if rec and rec.starting then
+              if sid then rec.starting = nil
+              elseif now - (rec.started_at or 0) >= ACTION_LIMIT then rec, state.prs[url] = nil, nil end
+            end
             local cstate = sid and claude_state(sid)
             local mine = rec and rec.started_head == head and not done
-            local running = mine and sid ~= nil and not asking
-              and (cstate == "working" or waiting or now - (rec.started_at or 0) < STARTING)
+            local running = mine and not asking and (rec.starting or (sid ~= nil
+              and (cstate == "working" or waiting or now - (rec.started_at or 0) < STARTING)))
             if running then
               busy.total = busy.total + 1
               busy.repo[repo] = (busy.repo[repo] or 0) + 1
@@ -502,14 +542,23 @@ if rex.args == nil then
           statuses[w.url] = { text = "🤖 would start a first pass" }
           busy.total = busy.total + 1
           busy.repo[repo] = (busy.repo[repo] or 0) + 1
+        elseif os.time() - began >= START_BY then
+          statuses[w.url] = { text = "🤖 first pass queued" }
         else
+          -- Saved before it starts, so a review that starts just as time runs
+          -- out isn't forgotten.
+          local before = state.prs[w.url]
+          local rec = { pr = w.pr, started_head = w.head, started_at = os.time(), starting = true }
+          state.prs[w.url] = rec
+          save_auto_state(state)
           local res, err = rex.invoke("claude_review", { pr = w.url, auto = true })
           if res and res.session_id and not res.existing then
-            state.prs[w.url] = { pr = w.pr, started_head = w.head, started_at = now }
+            rec.starting = nil
             statuses[w.url] = { text = "🤖 first pass running", started = true }
             busy.total = busy.total + 1
             busy.repo[repo] = (busy.repo[repo] or 0) + 1
           else
+            state.prs[w.url] = before
             statuses[w.url] = { text = "🤖 first pass didn't start: " .. tostring(err or "a session is open") }
           end
         end
@@ -521,12 +570,7 @@ if rex.args == nil then
       end
 
       if not args.dry_run then
-        run{ "mkdir", "-p", STATE_DIR }
-        local f = io.open(AUTO_STATE, "w")
-        if f then
-          f:write(rex.json.encode(state))
-          f:close()
-        end
+        save_auto_state(state)
       end
       return { statuses = statuses, extra = extra }
     end,
@@ -672,6 +716,30 @@ local bots = rex.args.bots == true
 local auto = rex.args.auto == true
 local picker = rex.args.picker_key
 set_path(rex.args.path)
+
+local STATE_DIR = (os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")) .. "/rex-workflows"
+
+-- Only the newest watcher runs. It claims this file at start, and one that's been
+-- replaced (its pane closing, a new one started) stops at its next check,
+-- so two never start the same reviews.
+local OWNER_FILE = STATE_DIR .. "/pr-inbox.owner"
+local owner = (rex.block_id or "") .. " " .. os.time() .. " " .. tostring({}):match("%x+$")
+rex.exec{ "mkdir", "-p", STATE_DIR }
+do
+  local f = assert(io.open(OWNER_FILE, "w"))
+  f:write(owner .. "\n")
+  f:close()
+end
+local function stop_if_replaced()
+  local f = io.open(OWNER_FILE, "r")
+  if f == nil then return end
+  local claim = f:read("*l")
+  f:close()
+  if claim == nil or claim == owner then return end
+  io.write("\27[H\27[JA newer PR review inbox is running, so this one stopped.\n")
+  io.flush()
+  rex.stop(0)
+end
 
 -- Terminal UI ----------------------------------------------------------------
 
@@ -892,7 +960,8 @@ local function session_open(name)
   for _, s in ipairs((list and list.sessions) or {}) do
     local view = rex.session.view{ session_id = s.session_id }
     for _, w in ipairs((view and view.windows) or {}) do
-      if w.label == "review " .. name then return true end
+      -- Any case: a repo's name in a link may differ in case from GitHub's.
+      if w.label and w.label:lower() == ("review " .. name):lower() then return true end
     end
   end
   return false
@@ -927,6 +996,7 @@ end
 local waiting = {}   -- the PRs GitHub listed as waiting at the last check
 
 local function poll()
+  stop_if_replaced()
   local prs, err = review_requests(scope, bots)
   if prs == nil then
     failure = err
@@ -982,7 +1052,7 @@ rex.every(every, poll)
 -- Every 15 seconds: redraw, which keeps the countdown and ages current, and
 -- when a first pass recorded something (the log grew), show it now rather
 -- than at the next check.
-local AUTO_LOG = (os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")) .. "/rex-workflows/pr-auto-reviews.jsonl"
+local AUTO_LOG = STATE_DIR .. "/pr-auto-reviews.jsonl"
 local log_size
 local function log_grew()
   local f = io.open(AUTO_LOG, "rb")
@@ -994,6 +1064,7 @@ local function log_grew()
   return grew
 end
 rex.every(15, function()
+  stop_if_replaced()
   if auto and log_grew() and checked then
     local before = {}
     for _, p in ipairs(items) do before[p.url] = p end
