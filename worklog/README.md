@@ -69,7 +69,7 @@ require("worklog").setup{
 | `watch_key` | none | binds Claude: Show Work Log |
 | `dir` | `~/Documents/worklog` | where the day files go |
 | `prompt` | (required) | what the sweep collects; `{date}` is the day, `{start}` and `{end}` its window in UTC |
-| `tools` | none | the tools the sweep may use, as `--allowedTools` takes them. Keep them read-only: for a CLI that can also write, allow a script of yours that only reads |
+| `tools` | none | the tools the sweep may use, as `--allowedTools` takes them. Every other tool is denied, except any your own Claude Code settings allow. Keep them read-only: for a CLI that can also write, allow a script of yours that only reads |
 | `kinds` | none | section names, in the order they appear; the sweep is told to pick from them |
 | `label` | `work log` | the watcher session's name |
 | `args` | | the watcher's arguments, below |

@@ -33,10 +33,11 @@ inbox, plus a picker for opening a Claude session on the ones you choose. Needs 
 ## How it reads Front
 
 Rex can't call MCP servers, so each check runs a headless Claude (`claude -p`) with only Front's
-`get_my_identity`, `list_statuses` and `search_conversations` tools allowed, plus `read_conversation` while
+`get_my_identity`, `search_statuses` and `search_conversations` tools allowed, plus `read_conversation` while
 you're working on a ticket (to see whether the customer replied), using your Front MCP
 connector. By default those are the claude.ai connector's tools (`mcp__claude_ai_Front_MCP__…`);
-for a Front MCP server you added yourself, set `front_mcp` to its name. The check doesn't save a transcript or run hooks, and asks for structured output, so
+for a Front MCP server you added yourself, set `front_mcp` to its name. Every other tool is denied (`--permission-mode dontAsk`), except any your own Claude Code
+settings allow. The check doesn't save a transcript or run hooks, and asks for structured output, so
 the result is plain data.
 
 Each check searches the inbox once per open or waiting ticket status. That finds every such
@@ -54,7 +55,7 @@ cp support-inbox/support_inbox.lua ~/.config/rex/
 
 Add the `support_inbox` block from [`init.example.lua`](../init.example.lua) to `~/.config/rex/init.lua` (after the
 `launch` block, whose workspace it uses), then `rex config reload`. Find your inbox's ID with
-Front's `list_inboxes` tool. After the first check, `rex do claude_support_inbox dry_run=true`
+Front's `search_inboxes` tool. After the first check, `rex do claude_support_inbox dry_run=true`
 prints what the picker would list.
 
 | Setting | |

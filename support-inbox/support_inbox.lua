@@ -294,7 +294,20 @@ if rex.args == nil then
         opened[#opened + 1] = { ticket = t.ticket, session_id = r and r.session_id,
           existing = r and r.existing, error = err }
       end
-      return { stage = stage, opened = opened }
+      -- Say which didn't start, and why, when a person picked them.
+      local failed = {}
+      for _, o in ipairs(opened) do
+        if o.session_id == nil then
+          failed[#failed + 1] = { id = o.ticket, title = o.ticket, subtitle = tostring(o.error), icon = "person" }
+        end
+      end
+      if #failed > 0 and args.tickets == nil then
+        rex.ui.pick{
+          title = #failed .. (#failed == 1 and " ticket didn't start" or " tickets didn't start"),
+          items = failed, confirm = "OK",
+        }
+      end
+      return { stage = stage, opened = opened, failed = #failed }
     end,
   }
 
@@ -578,7 +591,7 @@ local function check(watch)
   local steps = {
     "List Front support tickets for the inbox " .. inbox .. ". Read-only: change nothing.",
     "1. Call get_my_identity; put its alias in \"me\".",
-    "2. Call list_statuses. Keep every status whose category is \"open\" or \"waiting\".",
+    "2. Call search_statuses with limit 100. Keep every status whose category is \"open\" or \"waiting\".",
     "3. For each kept status, call search_conversations with scope all_inboxes and filters {inboxId: "
       .. inbox .. ", statusId: <the status id>}, following nextCursor until it's absent. "
       .. "These calls don't depend on each other; make them together.",
@@ -587,7 +600,7 @@ local function check(watch)
       .. "category = ticketStatus.category, assignee = assigneeAlias (null if none), "
       .. "updated_at = updatedAt. Copy values exactly.",
   }
-  local names = { "get_my_identity", "list_statuses", "search_conversations" }
+  local names = { "get_my_identity", "search_statuses", "search_conversations" }
   if #watch > 0 then
     steps[#steps + 1] = "4. For each of these conversations, call read_conversation with limit 20: "
       .. table.concat(watch, ", ") .. ". Add an entry to \"activity\" for each: conversation = its "
@@ -606,7 +619,9 @@ local function check(watch)
   tools = table.concat(tools, ",")
   local r, err = rex.exec({ "claude", "-p", "--model", model, "--output-format", "json",
     "--no-session-persistence", "--settings", '{"disableAllHooks":true}',
-    "--allowedTools", tools,
+    -- dontAsk denies every tool that isn't allowed. Without it, the run takes the
+    -- permission mode of your settings, where allowedTools may only skip a question.
+    "--permission-mode", "dontAsk", "--allowedTools", tools,
     "--json-schema", SCHEMA, "--", prompt },
     -- No REX_* variables: the headless Claude isn't a Rex session to name.
     { timeout = 600, env = { PATH = PATH, REX_SESSION = false, REX_BLOCK = false } })
@@ -688,7 +703,7 @@ local function look_up_shifts()
   }, "\n")
   local r, err = rex.exec({ "claude", "-p", "--model", model, "--output-format", "json",
     "--no-session-persistence", "--settings", '{"disableAllHooks":true}',
-    "--allowedTools", "mcp__" .. incident_mcp .. "__schedule_list",
+    "--permission-mode", "dontAsk", "--allowedTools", "mcp__" .. incident_mcp .. "__schedule_list",
     "--json-schema", SHIFT_SCHEMA, "--", prompt },
     { timeout = 300, env = { PATH = PATH, REX_SESSION = false, REX_BLOCK = false } })
   if r == nil then return nil, err end

@@ -154,10 +154,31 @@ rex.action{
     if mode == nil then return end
     local stage = mode == "stage"
 
-    local result = { stage = stage }
-    if #urls > 0 then result.reviews = rex.invoke("claude_pr_inbox", { prs = urls, stage = stage }) end
+    -- Each inbox starts its own; what didn't start is listed here, with why.
+    local result, failed = { stage = stage }, {}
+    local function fail(id, err)
+      failed[#failed + 1] = { id = id, title = (id:gsub("^https://github%.com/", "")),
+        subtitle = tostring(err), icon = id:match("^https://") and "branch" or "person" }
+    end
+    if #urls > 0 then
+      local r, err = rex.invoke("claude_pr_inbox", { prs = urls, stage = stage })
+      result.reviews = r
+      if r == nil then for _, url in ipairs(urls) do fail(url, err) end end
+      for _, d in ipairs((r and r.reviews) or {}) do
+        if d.session_id == nil then fail(d.pr, d.error) end
+      end
+    end
     if #ids > 0 then
-      result.tickets = rex.invoke("claude_support_inbox", { tickets = ids, prompt = prompt, stage = stage })
+      local r, err = rex.invoke("claude_support_inbox", { tickets = ids, prompt = prompt, stage = stage })
+      result.tickets = r
+      if r == nil then for _, id in ipairs(ids) do fail(id, err) end end
+      for _, o in ipairs((r and r.opened) or {}) do
+        if o.session_id == nil then fail(o.ticket, o.error) end
+      end
+    end
+    if #failed > 0 then
+      rex.ui.pick{ title = #failed .. (#failed == 1 and " item" or " items") .. " didn't start",
+                   items = failed, confirm = "OK" }
     end
     return result
   end,

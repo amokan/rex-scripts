@@ -343,7 +343,7 @@ require("worklog").setup{
   tools = {
     "Bash(gh search prs:*)",
     "mcp__claude_ai_Slack__slack_search_public_and_private",
-    "mcp__claude_ai_Linear__list_issues",
+    "mcp__claude_ai_Linear__ListIssues",
   },
   args = {
     every = 3600,                      -- seconds between sweeps of today

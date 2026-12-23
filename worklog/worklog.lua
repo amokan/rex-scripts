@@ -381,6 +381,9 @@ local function sweep(date, from)
   }, "\n")
   local argv = { "claude", "-p", "--model", model, "--output-format", "json",
     "--no-session-persistence", "--settings", '{"disableAllHooks":true}' }
+  -- dontAsk denies every tool that isn't in `tools`. Without it, the run takes the
+  -- permission mode of your settings, where allowedTools may only skip a question.
+  argv[#argv + 1] = "--permission-mode"; argv[#argv + 1] = "dontAsk"
   if #tools > 0 then argv[#argv + 1] = "--allowedTools"; argv[#argv + 1] = table.concat(tools, ",") end
   for _, a in ipairs{ "--json-schema", SCHEMA, "--", prompt } do argv[#argv + 1] = a end
   local r, err = rex.exec(argv, { timeout = 900, env = { PATH = PATH, REX_SESSION = false, REX_BLOCK = false } })
