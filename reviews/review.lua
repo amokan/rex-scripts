@@ -325,6 +325,10 @@ local function clone_hint(pr)
   return "gh repo clone " .. pr.owner .. "/" .. pr.repo .. " " .. root .. "/" .. pr.owner:lower() .. "/" .. pr.repo
 end
 
+-- Where a checkout keeps a PR's fetched head. Outside refs/heads, so it isn't
+-- listed as a branch; claude_review_cleanup deletes it with the worktree.
+local function review_ref(number) return "refs/rex-review/pr-" .. number end
+
 -- A worktree of the checkout at the PR's head, in WORKTREES/pr-N.
 local function review_worktree(checkout, pr)
   local function git(...)
@@ -342,9 +346,16 @@ local function review_worktree(checkout, pr)
     if f then f:write("/" .. WORKTREES .. "/\n"); f:close() end
   end
 
-  local fetch = git("fetch", "-q", "origin", "pull/" .. pr.number .. "/head")
+  -- A ref for each PR, not FETCH_HEAD: another review starting in this checkout
+  -- at the same time would replace that before it's read here.
+  local ref = review_ref(pr.number)
+  -- --no-prune: with fetch.prune set, git can take a ref from an earlier fetch as
+  -- gone from the remote, and delete it.
+  local fetch = git("fetch", "-q", "--no-prune", "origin", "+refs/pull/" .. pr.number .. "/head:" .. ref)
   if not fetch.ok then error("git fetch failed: " .. fetch.stderr, 0) end
-  local head = trim(git("rev-parse", "FETCH_HEAD").stdout)
+  local parsed = git("rev-parse", "--verify", ref)
+  if not parsed.ok then error("can't read the PR's head: " .. parsed.stderr, 0) end
+  local head = trim(parsed.stdout)
 
   if is_dir(wt) then
     -- A review from before: move it to the new head unless tracked files have
@@ -670,6 +681,7 @@ rex.action{
       if r and r.ok then
         removed[#removed + 1] = shorten(w.path)
         run{ "git", "-C", w.checkout, "worktree", "prune" }
+        run{ "git", "-C", w.checkout, "update-ref", "-d", review_ref(w.number) }
       else
         failed[#failed + 1] = { path = shorten(w.path), error = r and trim(r.stderr) or "git didn't run" }
       end
