@@ -19,6 +19,10 @@
 -- `- [ ]` and `- [x]` items (indented items nest), and other lines dimmed.
 -- Telling Claude to keep the file, for example in your CLAUDE.md, is up to you.
 --
+-- A plan too long for the pane follows the current item. Focus the pane to scroll:
+-- the mouse wheel, arrows or j/k, Page Up/Down or b/space, g/G for the ends, and
+-- f to follow the current item again.
+--
 -- Run the action again, from the Claude pane or the plan pane, to hide it.
 -- show=true only shows it (a Claude opens its own with `rex do claude_plan_pane
 -- show=true block=$REX_BLOCK`); show=false only hides it.
@@ -554,11 +558,86 @@ local STATE_STYLE = { working = C.cyan, blocked = C.yellow, error = C.red, done 
 
 local function hyperlink(url, shown) return "\27]8;;" .. url .. "\27\\" .. shown .. "\27]8;;\27\\" end
 
+-- The current item: the first open one, then the first open one nested in it,
+-- and so on down. Returns that last item, and the set of it and its parents.
+local function current_item(items)
+  local current, path = nil, {}
+  for _, it in ipairs(items) do
+    if current and it.depth <= current.depth then break end
+    if not it.done then current, path[it] = it, true end
+  end
+  return current, path
+end
+
+-- Scrolling: the plan's rows that fit, around the current item until you scroll.
+local scroll = { top = nil, shown = 0, page = 1, most = 0 }   -- top: rows above, nil to follow
+
+-- The part of body to show in room rows. at is the current item's row. When
+-- body doesn't fit, the last row says how much is above and below.
+local function window(body, room, at, w)
+  if #body <= room then
+    scroll.top, scroll.shown, scroll.page, scroll.most = nil, 0, math.max(room, 1), 0
+    return body
+  end
+  local rows = math.max(room - 1, 1)
+  local most = #body - rows
+  local top = scroll.top or (at - 1 - math.floor(rows / 3))
+  top = math.max(0, math.min(top, most))
+  if scroll.top then scroll.top = top end
+  scroll.shown, scroll.page, scroll.most = top, rows, most
+  local out = {}
+  for i = top + 1, top + rows do out[#out + 1] = body[i] end
+  out[#out + 1] = paint(C.dim, fit("↑ " .. top .. "  ↓ " .. (most - top) .. "  "
+    .. (scroll.top and "f: back to the current item" or "scroll for more"), w))
+  return out
+end
+
+-- Move by the keys in data; true when that changed what to show. An escape
+-- sequence cut off at the end of data waits for the rest.
+local KEYS = {
+  ["\27[A"] = "up", ["\27OA"] = "up", k = "up",
+  ["\27[B"] = "down", ["\27OB"] = "down", j = "down",
+  ["\27[5~"] = "page_up", b = "page_up", ["\27[6~"] = "page_down", [" "] = "page_down",
+  ["\27[H"] = "first", ["\27OH"] = "first", ["\27[1~"] = "first", g = "first",
+  ["\27[F"] = "last", ["\27OF"] = "last", ["\27[4~"] = "last", G = "last",
+  f = "follow",
+}
+local pending = ""
+local function scroll_keys(data)
+  data, pending = pending .. data, ""
+  local was, top = scroll.top, scroll.top
+  local i = 1
+  while i <= #data do
+    local key = data:sub(i, i)
+    if key == "\27" then
+      key = data:match("^\27%[[%d;]*[%a~]", i) or data:match("^\27O%a", i)
+      if key == nil then
+        local rest = data:sub(i)
+        if rest:match("^\27%[[%d;]*$") or rest == "\27O" then pending = rest; break end
+        key = "\27"
+      end
+    end
+    i = i + #key
+    local move, from = KEYS[key], top or scroll.shown
+    if move == "follow" then top = nil
+    elseif move and scroll.most > 0 then
+      if move == "up" then top = from - 1
+      elseif move == "down" then top = from + 1
+      elseif move == "page_up" then top = from - scroll.page
+      elseif move == "page_down" then top = from + scroll.page
+      elseif move == "first" then top = 0
+      else top = scroll.most end
+      top = math.max(0, math.min(top, scroll.most))
+    end
+  end
+  scroll.top = top
+  return top ~= was
+end
+
 -- The checklist view: the plan alone, items numbered in file order, and each
 -- item's links below it, one a row, label then full address.
-local function render_checklist(w, h)
-  local out = {}
-  local plan = read_plan()
+local function render_checklist(w, h, plan)
+  local out, body = {}, {}
   if plan == nil then
     draw({ paint(C.bold, "Plan"), paint(C.dim, "No plan for this session yet.") }, h)
     return
@@ -568,8 +647,8 @@ local function render_checklist(w, h)
   local progress = total > 0 and (paint(C.dim, done .. "/" .. total .. " ") .. paint(C.green, bar(done / total, 8))) or ""
   out[#out + 1] = spread(paint(C.bold, fit(plan.title or "Plan", w - vlen(progress) - 2)), progress, w)
   out[#out + 1] = ""
-  local current = nil
-  for _, it in ipairs(plan.items) do if not it.done then current = it; break end end
+  local current, path = current_item(plan.items)
+  local at = nil
   local nw = #tostring(math.max(total, 1))
   local n = 0
 
@@ -583,7 +662,7 @@ local function render_checklist(w, h)
       if room >= 12 then
         row = row .. string.rep(" ", lw - len(label) + 2) .. paint(C.dim, hyperlink(l.url, fit(l.url, room)))
       end
-      out[#out + 1] = row
+      body[#body + 1] = row
     end
   end
 
@@ -593,50 +672,83 @@ local function render_checklist(w, h)
       local pad = string.rep("  ", row.depth)
       local mark, style = "○", ""
       if row.done then mark, style = "✓", C.dim
-      elseif row == current then mark, style = "▶", C.bold .. C.yellow end
+      elseif path[row] then mark, style = "▶", C.bold .. C.yellow end
       local links, text = links_of(row.text)
       local num = string.rep(" ", nw - #tostring(n)) .. n
+      if row == current then at = #body + 1 end
       local lead_w = #pad + nw + 3
       for i, l in ipairs(rich_wrap(text, w - lead_w)) do
         local lead = i == 1
           and (pad .. paint(C.dim, num) .. " " .. (row.done and paint(C.green, mark) or paint(style, mark)) .. " ")
           or string.rep(" ", lead_w)
-        out[#out + 1] = lead .. paint(style, l)
+        body[#body + 1] = lead .. paint(style, l)
       end
       link_rows(links, string.rep(" ", lead_w))
     elseif row.kind == "heading" then
-      out[#out + 1] = ""
-      out[#out + 1] = paint(C.bold, fit(row.text, w))
+      body[#body + 1] = ""
+      body[#body + 1] = paint(C.bold, fit(row.text, w))
     else
       local links, text = links_of(row.text)
-      for _, l in ipairs(rich_wrap(text, w)) do out[#out + 1] = paint(C.dim, l) end
+      for _, l in ipairs(rich_wrap(text, w)) do body[#body + 1] = paint(C.dim, l) end
       link_rows(links, "  ")
     end
   end
 
-  -- The hint stays on the last row; the list gives up rows above it.
+  -- The hint stays on the last row, below the part of the list that fits.
   local hint = paint(C.dim, fit('Tell Claude "done 3" to tick item 3.', w))
-  while #out > h - 2 do table.remove(out) end
+  for _, l in ipairs(window(body, h - #out - 2, at or #body, w)) do out[#out + 1] = l end
   out[#out + 1] = ""
   out[#out + 1] = hint
   draw(out, h)
+end
+
+local render_pane
+
+-- Everything a frame needs, read every 2 seconds. Scrolling draws from it again,
+-- so it doesn't wait for Rex or the files.
+local now = nil
+
+local function show()
+  if now == nil then return end
+  if VIEW == "checklist" then render_checklist(now.w, now.h, now.plan) else render_pane(now) end
 end
 
 local function render()
   local w, h = size()
   local pid, gone = claude_pid()
   if gone then
-    -- The terminal this pane follows has closed: close the pane too.
+    -- The terminal this pane follows has closed: close the pane too. Only a pane
+    -- opened to follow that terminal, which its label says: run by hand in
+    -- another terminal, this must not close that one.
+    local own = (VIEW == "checklist" and CHECKLIST_LABEL or LABEL) .. target
     local view = rex.session.view{}
-    rex.call("block.close", { session_id = view and view.session_id, block_id = rex.block_id })
+    for _, win in ipairs((view and view.windows) or {}) do
+      for _, layer in ipairs(win.layers or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          if b.block_id == rex.block_id and b.label == own then
+            rex.call("block.close", { session_id = view.session_id, block_id = b.block_id })
+            return
+          end
+        end
+      end
+    end
+    io.write("\27[H\27[JNo terminal " .. target .. " in this session.\r\n")
+    io.flush()
+    rex.stop(0)
     return
   end
-  if VIEW == "checklist" then return render_checklist(w, h) end
+  now = { w = w, h = h, plan = read_plan() }
+  if VIEW == "checklist" then return show() end
   local session = pid and decode(read_file(CLAUDE_DIR .. "/sessions/" .. pid .. ".json"))
   if type(session) == "table" and session.sessionId then read_transcript(session.sessionId) end
+  now.pid, now.session = pid, session
+  now.state = pid and (claude_state() or (type(session) == "table" and session.status)) or "?"
+  show()
+end
 
+function render_pane(frame)
+  local w, h, plan, pid, session = frame.w, frame.h, frame.plan, frame.pid, frame.session
   local out = {}
-  local plan = read_plan()
   if plan then
     local done = 0
     for _, it in ipairs(plan.items) do if it.done then done = done + 1 end end
@@ -644,43 +756,41 @@ local function render()
     local progress = total > 0 and (paint(C.dim, done .. "/" .. total .. " ") .. paint(C.green, bar(done / total, 8))) or ""
     out[#out + 1] = spread(paint(C.bold, fit(plan.title or "Plan", w - vlen(progress) - 2)), progress, w)
     out[#out + 1] = ""
-    local current = nil
-    for _, it in ipairs(plan.items) do if not it.done then current = it; break end end
+    local current, path = current_item(plan.items)
+    local body, at = {}, nil
     for _, row in ipairs(plan.rows) do
       if row.kind == "item" then
         local pad = string.rep("  ", row.depth)
         local mark, style = "○", ""
         if row.done then mark, style = "✓", C.dim
-        elseif row == current then mark, style = "▶", C.bold .. C.yellow end
+        elseif path[row] then mark, style = "▶", C.bold .. C.yellow end
+        if row == current then at = #body + 1 end
         local lines = rich_wrap(row.text, w - #pad - 2)
         for i, l in ipairs(lines) do
           local lead = i == 1 and (row.done and paint(C.green, mark) or paint(style, mark)) or " "
-          out[#out + 1] = pad .. lead .. " " .. paint(style, l)
+          body[#body + 1] = pad .. lead .. " " .. paint(style, l)
         end
       elseif row.kind == "heading" then
-        out[#out + 1] = paint(C.bold, fit(row.text, w))
+        body[#body + 1] = paint(C.bold, fit(row.text, w))
       else
-        for _, l in ipairs(rich_wrap(row.text, w)) do out[#out + 1] = paint(C.dim, l) end
+        for _, l in ipairs(rich_wrap(row.text, w)) do body[#body + 1] = paint(C.dim, l) end
       end
     end
+    -- A long plan leaves 8 rows for the activity.
+    for _, l in ipairs(window(body, math.max(h - #out - 8, 2), at or #body, w)) do out[#out + 1] = l end
   else
     out[#out + 1] = paint(C.bold, "Plan")
     out[#out + 1] = paint(C.dim, "No plan for this session yet.")
   end
 
-  -- Activity: whatever room is left, at least a few rows.
-  local room = h - #out - 2
-  if room < 6 then
-    while #out > math.max(h - 8, 2) do table.remove(out) end
-    room = h - #out - 2
-  end
+  -- Activity: whatever room is left.
   out[#out + 1] = ""
   if not pid then
     out[#out + 1] = rule("Claude", w, C.dim)
     out[#out + 1] = paint(C.dim, "No Claude running in that terminal.")
   else
     local name = (type(session) == "table" and session.name) or "Claude"
-    local state = claude_state() or (type(session) == "table" and session.status) or "?"
+    local state = frame.state
     out[#out + 1] = rule(fit(name, w - #state - 9) .. " · " .. state, w, STATE_STYLE[state] or C.dim)
     local act = {}
     if tr.asked then
@@ -710,6 +820,11 @@ local function render()
   draw(out, h)
 end
 
+-- The alternate screen, where the mouse wheel arrives as arrow keys (mode 1007),
+-- so selecting text and clicking links work as usual.
+io.write("\27[?1049h\27[?1007h")
+io.flush()
+
 -- Rex prints a status line once the script's first run returns, over the
 -- last row; the first tick draws the whole frame again to clear it.
 local first_tick = true
@@ -718,3 +833,9 @@ rex.every(2, function()
   render()
 end)
 render()
+
+-- Keys typed in this pane, one read at a time, for as long as the script runs.
+-- Ctrl-C still stops it.
+rex.exec.start({ "sh", "-c", "stty -icanon -echo min 1 time 0 </dev/tty && exec cat </dev/tty" }, {
+  stdout = function(data) if scroll_keys(data) then show() end end,
+})

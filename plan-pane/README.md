@@ -36,7 +36,8 @@ The plan is a markdown file that Claude writes and keeps up to date, one per Rex
 Rex finds its own path with `${REX_BLOCK#block:}`. The pane shows:
 
 - the first heading, as the title, with how many items are done;
-- `- [ ]` and `- [x]` items, nested by indent, with the first open item marked as the current one;
+- `- [ ]` and `- [x]` items, nested by indent, with the first open item marked as the current one, and, when
+  it has items nested in it, the first open one of those too;
 - other headings, and other lines dimmed.
 
 Claude only keeps the file if you tell it to. For example, in `~/.claude/CLAUDE.md`:
@@ -48,6 +49,20 @@ Claude only keeps the file if you tell it to. For example, in `~/.claude/CLAUDE.
 ```
 
 Without a plan file the pane says so and shows only the activity.
+
+### Long plans
+
+A plan too long for the pane keeps the current item in view, and its last row says how many rows
+are above and below: `↑ 243  ↓ 684  scroll for more`. To look around, focus the pane and use:
+
+| Key | |
+|---|---|
+| mouse wheel, `↑` `↓`, `k` `j` | a row at a time |
+| Page Up, Page Down, `b`, space | a page |
+| `g`, `G` | the start, the end |
+| `f` | back to following the current item |
+
+It stays where you scrolled to until you press `f`. The checklist below scrolls the same way.
 
 A Claude can open the pane beside itself, for example after writing a plan:
 
